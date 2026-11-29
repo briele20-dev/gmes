@@ -232,6 +232,32 @@ Oracle은 null 값을 바인딩할 때 타입을 지정하지 않으면 오류�
 
 ---
 
+### 7.1 [임시] 1번 IF 연동 전 테스트
+
+EMS 1번 IF가 연동되기 전에는 `STOCK_RAW_FCT_EMS` 테이블을 EMS 응답 대신 사용합니다.
+
+1. `db/TEST_STOCK_RAW_FCT_EMS.sql`을 실행합니다. 이 스크립트는 다음을 합니다.
+   - `STOCK_RAW_FCT`와 같은 구조로 `STOCK_RAW_FCT_EMS`를 만듭니다(PK 없음).
+   - 테스트용 코드 매핑(`WH01`/`SL01` → `1000`/`1100`)을 넣습니다.
+   - 테스트 케이스 6행을 넣습니다.
+2. `transfer-if.properties`에 `transfer.test.request-list-source=DB`를 설정합니다. 값이 없거나 `IF`이면 원래대로 1번 IF를 호출합니다.
+3. `POST /bp/pur/transfer/run`으로 실행한 뒤 `STOCK_PROCESS_FCT`에서 결과를 확인합니다.
+
+| 테스트 건 | 조건 | 기대 결과 |
+|---|---|---|
+| TEST-001 | 가용 80 ≥ 요청 50 | 전량이체 (FULL) |
+| TEST-002 | 가용 20 < 요청 50 | 부분이체 20 (PART) |
+| TEST-003 | 가용 0 | 반려 (가용재고 없음) |
+| TEST-004 | GEMS_REJECT_REASON 있음 | 반려 (기반려) |
+| TEST-005 | 요청수량 0 | 반려 (요청수량 오류) |
+| TEST-001 (2번째 행) | 같은 목록 안의 중복 | 건너뜀 (SKIP) |
+
+- 1번 IF만 테이블로 대체합니다. 2·3·6번 IF는 실제 EMS/ERP URL로 호출하므로, 연결할 수 없으면 해당 단계가 `ERROR`로 기록됩니다.
+- 다시 테스트하려면 스크립트 하단의 초기화 DELETE 문으로 `TEST-%` 건의 처리 결과를 지웁니다. 지우지 않으면 이전 이력 때문에 중복·보류·승인 재시도로 분기됩니다.
+- 임시 코드는 모두 `[TEMP]` 주석으로 표시했습니다. EMS 연동이 끝나면 테이블, SQL(`selectTestEmsRequestList`), Repository 메서드, Service 분기, properties 설정을 삭제합니다.
+
+---
+
 ## 8. 확인이 필요한 가정 사항
 
 - **1번 IF 응답 필드명**: `STOCK_RAW_FCT` 컬럼명과 같다고 가정했습니다.

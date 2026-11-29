@@ -217,6 +217,44 @@
     </select>
 
     <!-- ================================================================
+         [TEMP] 1번 IF 연동 전 테스트용 : EMS 청구목록 대신 STOCK_RAW_FCT_EMS 조회
+         EMS 연동 완료 후 삭제
+         ================================================================ -->
+    <select id="selectTestEmsRequestList" resultType="map">
+        SELECT PARTREQ_OID
+             , FROM_PLANT
+             , MATERIAL_CD
+             , MATERIAL_NM
+             , MATERIAL_SPEC
+             , TOTAL_STOCK_QTY
+             , REQ_DIV_STOCK_QTY
+             , LINE_STOCK_QTY
+             , FROM_BIN
+             , FROM_SHELF_CD
+             , UNIT_PRICE
+             , GEMS_STATUS
+             , TRANSFER_REQ_AT
+             , TO_SL
+             , TO_LINE
+             , TO_PROCESS
+             , TO_PLANT
+             , TRANSFER_REQ_QTY
+             , TO_BIN
+             , TO_BASKET
+             , TRANSFER_UNIT_PRICE
+             , LAST_RECEIPT_YMD
+             , REQ_NO
+             , WO_NO
+             , TRANSFER_REQ_NM
+             , GEMS_REJECT_REASON
+             , TRANSFER_COMP_AT
+             , DELIVERY_QTY
+             , RETURN_QTY
+          FROM STOCK_RAW_FCT_EMS
+         ORDER BY TRANSFER_REQ_AT, PARTREQ_OID
+    </select>
+
+    <!-- ================================================================
          매핑 마스터
          ================================================================ -->
     <select id="selectFieldMapList" resultType="map">

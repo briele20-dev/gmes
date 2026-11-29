@@ -77,6 +77,17 @@ public class TransferRepository {
         return res == null ? new HashMap<String, Object>() : res;
     }
 
+    /* ---------------- [TEMP] 1번 IF 연동 전 테스트용 ---------------- */
+
+    /**
+     * [TEMP] EMS 청구목록 대신 STOCK_RAW_FCT_EMS 테이블 조회.
+     * 1번 IF 응답과 같은 형태(STOCK_RAW_FCT 컬럼명 키의 Map 목록)로 반환한다.
+     * EMS 연동 완료 후 삭제.
+     */
+    public List<Map<String, Object>> selectTestEmsRequestList() {
+        return sqlSession.selectList(NS + "selectTestEmsRequestList");
+    }
+
     /* ---------------- 매핑 마스터 ---------------- */
 
     /** STOCK_FIELD_MAP_MST 전체 */

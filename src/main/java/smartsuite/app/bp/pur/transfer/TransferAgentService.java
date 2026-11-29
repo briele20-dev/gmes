@@ -78,6 +78,11 @@ public class TransferAgentService {
     @Value("${transfer.erp.default.PI_ZZPURCHASER_ID:}")
     private String defaultPurchaserId;
 
+    /* [TEMP] 청구목록 조회 경로 : IF(기본, 1번 IF 호출) / DB(STOCK_RAW_FCT_EMS 조회) */
+    private static final String REQUEST_LIST_SOURCE_DB = "DB";
+    @Value("${transfer.test.request-list-source:IF}")
+    private String requestListSource;
+
     /** 외부 IF 호출 */
     private interface IfCall {
         Map<String, Object> call();
@@ -93,8 +98,8 @@ public class TransferAgentService {
             summary.put(k, 0);
         }
 
-        // [IF-1] 재고 이체 청구목록 조회
-        List<Map<String, Object>> list = ifClient.getTransferRequestList();
+        // [IF-1] 재고 이체 청구목록 조회 (테스트 모드면 STOCK_RAW_FCT_EMS 조회)
+        List<Map<String, Object>> list = getTransferRequestList();
         if (list == null || list.isEmpty()) {
             LOG.info("[TRANSFER] 이체 청구목록 없음. 프로세스 종료");
             summary.put("RESULT", "NO_DATA");
@@ -119,6 +124,20 @@ public class TransferAgentService {
         summary.put("RESULT", "DONE");
         LOG.info("[TRANSFER] 처리 결과 {}", summary);
         return summary;
+    }
+
+    /**
+     * 청구목록 조회.
+     * [TEMP] 1번 IF 연동 전에는 transfer.test.request-list-source=DB 로 두고
+     *        STOCK_RAW_FCT_EMS 테이블을 EMS 응답 대신 사용한다.
+     *        EMS 연동 완료 후 분기와 requestListSource 필드를 지우고 ifClient 호출만 남긴다.
+     */
+    private List<Map<String, Object>> getTransferRequestList() {
+        if (REQUEST_LIST_SOURCE_DB.equalsIgnoreCase(requestListSource)) {
+            LOG.warn("[TRANSFER][TEST] 1번 IF 대신 STOCK_RAW_FCT_EMS 테이블에서 청구목록 조회");
+            return repository.selectTestEmsRequestList();
+        }
+        return ifClient.getTransferRequestList();
     }
 
     /** 청구 1건 : 중복/재처리 판단 후 분기 */
