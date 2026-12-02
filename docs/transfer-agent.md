@@ -3,7 +3,7 @@
 EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agent의 예제 코드 설명입니다.
 
 - 환경: Spring, Oracle, MyBatis
-- 패키지: `smartsuite.app.bp.pur.transfer`
+- 패키지: `pur.transfer`
 - DTO 클래스 없이 `Map<String, Object>`로 데이터를 주고받습니다.
 - 재고수량 필드는 `Number` 타입으로 받아 `BigDecimal`로 계산합니다.
 

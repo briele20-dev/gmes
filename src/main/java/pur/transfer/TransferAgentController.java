@@ -1,4 +1,4 @@
-package smartsuite.app.bp.pur.transfer;
+package pur.transfer;
 
 import java.util.List;
 import java.util.Map;

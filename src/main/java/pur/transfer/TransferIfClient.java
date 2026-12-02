@@ -1,4 +1,4 @@
-package smartsuite.app.bp.pur.transfer;
+package pur.transfer;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -71,11 +71,10 @@ public class TransferIfClient {
     /* =========================================================
      * 2. 청구목록 내 To Bin 변경 및 이체승인
      * ========================================================= */
-    public Map<String, Object> approveTransfer(String partreqOid, Object toBin, Number transQty) {
+    public Map<String, Object> approveTransfer(String partreqOid, Object toBin) {
         Map<String, Object> req = new HashMap<String, Object>();
         req.put(TransferConst.PARTREQ_OID, partreqOid);
         req.put(TransferConst.TO_BIN, toBin);
-        req.put(TransferConst.TRANSFER_QTY, transQty);
         return toMap(call(emsBaseUrl + pathApprove, HttpMethod.POST, req));
     }
 

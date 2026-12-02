@@ -1,4 +1,4 @@
-package smartsuite.app.bp.pur.transfer;
+package pur.transfer;
 
 import java.math.BigDecimal;
 import java.net.SocketTimeoutException;
@@ -17,7 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientResponseException;
 
-import static smartsuite.app.bp.pur.transfer.TransferConst.*;
+import static pur.transfer.TransferConst.*;
 
 /**
  * 재고이체 청구목록 처리 및 이체정보 전달 메인 프로세스 (PROCESS_TYPE_CD = NEW_TRANSFER).
@@ -265,7 +265,7 @@ public class TransferAgentService {
         }
 
         /* ---------- GEMS_APPROVAL : [IF-2] EMS To Bin 변경 및 이체승인 ---------- */
-        return approve(ctx, oid, raw.get(TO_BIN), transferQty, transferType);
+        return approve(ctx, oid, raw.get(TO_BIN), transferType);
     }
 
     /** ERP 이체는 끝났는데 EMS 승인이 실패했던 건 : 같은 PROCESS_ID 로 승인만 재시도 */
@@ -278,15 +278,15 @@ public class TransferAgentService {
             return OUT_ERROR;
         }
         LOG.info("[TRANSFER] EMS 승인 재시도 PARTREQ_OID={}, PROCESS_ID={}", oid, processId);
-        return approve(ctx, oid, item.get(TO_BIN), toDecimal(mapped.get(PI_MENGE)), OUT_RESUME);
+        return approve(ctx, oid, item.get(TO_BIN), OUT_RESUME);
     }
 
     /** GEMS_APPROVAL : [IF-2] */
     private String approve(Map<String, Object> ctx, final String oid, final Object toBin,
-                           final BigDecimal qty, String successOutcome) {
+                           String successOutcome) {
         Map<String, Object> res = runExternalStep(ctx, STEP_GEMS_APPROVAL, null, new IfCall() {
             public Map<String, Object> call() {
-                return ifClient.approveTransfer(oid, toBin, qty);
+                return ifClient.approveTransfer(oid, toBin);
             }
         });
         return outcome(res, successOutcome);
