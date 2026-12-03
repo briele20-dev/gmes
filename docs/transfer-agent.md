@@ -151,7 +151,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 ### 5.3 신규 처리 단계 (`processNew`)
 
 ```
-INTAKE          STOCK_NEW_FCT 적재 (MERGE) + STOCK_MAPPED_FCT 헤더 생성   SUCCESS
+INTAKE          STOCK_NEW_FCT 적재 (MERGE) + STOCK_MAPPED_FCT 헤더 생성   SUCCESS / ERROR
   ↓
 (기반려 확인)    TRANS_REJT_REASON 값 있음 → GEMS_REJECT
   ↓
@@ -168,7 +168,10 @@ ERP_TRANSFER    6번 IF: ERP 이체정보 전달                   SUCCESS / ERR
 GEMS_APPROVAL   2번 IF: EMS To Bin 변경 및 이체승인          SUCCESS / ERROR / UNKNOWN
 ```
 
-- INTAKE에서 `STOCK_NEW_FCT` 적재나 헤더 생성이 실패하면 FK 부모 행이 없어 `STOCK_PROCESS_FCT` 이력을 남길 수 없습니다. 이 경우 로그(`[TRANSFER] INTAKE 실패`)만 남기고 ERROR로 집계하며, 다음 실행 때 신규로 다시 처리합니다.
+- INTAKE에서 `STOCK_NEW_FCT` 적재나 헤더 생성이 실패하면 `recordIntakeError`가 `INTAKE / ERROR` 이력을 남깁니다. 오류 내용은 `RESULT_MSG`에 들어갑니다.
+  - `STOCK_PROCESS_FCT`는 FK 때문에 부모 행이 있어야 하므로, 먼저 키 컬럼(PARTREQ_OID, PROCESS_TYPE_CD)만으로 `STOCK_NEW_FCT` 행을 만들고(이미 있으면 그대로) `STOCK_MAPPED_FCT` 헤더를 만든 뒤 이력을 기록합니다.
+  - 값 길이·형식 오류처럼 원본 데이터 때문에 실패한 경우는 키만으로 적재할 수 있어 이력이 남습니다. DB 장애처럼 이것마저 실패하면 로그(`INTAKE 실패 이력 기록 불가`)에만 남습니다.
+  - INTAKE ERROR는 중복·보류 판단에 쓰이지 않으므로, 다음 실행 때 같은 건을 신규로 다시 처리합니다. 이때 `STOCK_NEW_FCT` 행은 전체 값으로 갱신됩니다.
 - STOCK_MAPPING 단계의 RESULT_MSG에는 총재고, 라인재고, 가용재고, 요청수량, 이체수량, 이체유형이 남습니다.
 - ERP_TRANSFER가 ERROR이면 다음 실행 때 새로 재처리하고, UNKNOWN이면 수동 확인 전까지 보류합니다.
 - GEMS_APPROVAL이 실패하면 ERP 이체는 이미 끝난 상태이므로, 다음 실행 때 승인만 재시도합니다.
@@ -241,6 +244,7 @@ ERP에는 `ERP_REQUEST_FIELDS`에 정의한 `PARTREQ_OID`와 PI_* 필드 10개�
 |---|---|
 | `selectNextProcessId` | PROCESS_ID 채번 |
 | `mergeStockNew` | 신규 팩트 적재. 이미 있으면 최신 EMS 값으로 갱신 |
+| `mergeStockNewKeyOnly` | INTAKE 실패 시 키 컬럼만으로 부모 행 생성 (이미 있으면 변경 없음) |
 | `insertStockMapped` / `updateStockMapped` | 처리 헤더 생성(INTAKE) / ERP 변환 데이터(PI_*) 갱신(ERP_MAPPING) |
 | `selectStockMappedByProcessId` | ERP 변환 데이터 조회 (승인 재시도용) |
 | `insertStockProcess` | 상태 이력 등록. `selectKey`로 LOG_ID 채번 |

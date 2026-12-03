@@ -195,8 +195,9 @@ public class TransferAgentService {
             repository.mergeNew(newRow);
             repository.insertMapped(ctx);
         } catch (RuntimeException e) {
-            // 부모 행이 없어 STOCK_PROCESS_FCT 이력을 남길 수 없다 -> 로그만 남기고, 다음 실행 때 신규로 재처리
+            // 다음 실행 때 신규로 재처리된다 (INTAKE ERROR 는 중복/보류 판단에 쓰이지 않음)
             LOG.error("[TRANSFER] INTAKE 실패 PARTREQ_OID={}", oid, e);
+            recordIntakeError(ctx, e);
             return OUT_ERROR;
         }
         Long logId = insertLog(ctx, STEP_INTAKE, STATUS_SUCCESS, null, null, null);
@@ -264,6 +265,23 @@ public class TransferAgentService {
 
         /* ---------- GEMS_APPROVAL : [IF-2] EMS To Bin 변경 및 이체승인 ---------- */
         return approve(ctx, oid, newRow.get(TO_BIN), OUT_FULL);
+    }
+
+    /**
+     * INTAKE 실패 이력 기록.
+     * STOCK_PROCESS_FCT 는 STOCK_NEW_FCT / STOCK_MAPPED_FCT 에 FK 가 걸려 있으므로,
+     * 원본 적재가 실패했으면 키 컬럼만으로 부모 행을 만든 뒤 INTAKE ERROR 이력을 남긴다.
+     * (데이터 길이·형식 오류처럼 원본 값 때문에 실패한 경우는 키만으로 적재 가능)
+     * DB 장애 등으로 이것마저 실패하면 애플리케이션 로그에만 남는다.
+     */
+    private void recordIntakeError(Map<String, Object> ctx, RuntimeException cause) {
+        try {
+            repository.mergeNewKeyOnly(ctx);  // STOCK_NEW_FCT 부모 행 (이미 있으면 그대로)
+            repository.insertMapped(ctx);     // STOCK_MAPPED_FCT 헤더 (INTAKE 에서 만들기 전에 실패했으므로 없음)
+            insertLog(ctx, STEP_INTAKE, STATUS_ERROR, null, cause.toString(), null);
+        } catch (RuntimeException e) {
+            LOG.error("[TRANSFER] INTAKE 실패 이력 기록 불가 (DB 확인 필요) PARTREQ_OID={}", ctx.get(PARTREQ_OID), e);
+        }
     }
 
     /** ERP 이체는 끝났는데 EMS 승인이 실패했던 건 : 같은 PROCESS_ID 로 승인만 재시도 */

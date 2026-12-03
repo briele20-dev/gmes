@@ -45,6 +45,14 @@ public class TransferRepository {
      * 처리 헤더 행 생성 (PROCESS_ID, PARTREQ_OID, FOLLOWUP_ID).
      * STOCK_PROCESS_FCT 가 PROCESS_ID 를 참조하므로 상태 이력보다 먼저 만들어야 한다.
      */
+    /**
+     * INTAKE 실패 시 이력용 : PARTREQ_OID, PROCESS_TYPE_CD 만으로 STOCK_NEW_FCT 부모 행 생성.
+     * 이미 있으면 그대로 둔다.
+     */
+    public int mergeNewKeyOnly(Map<String, Object> ctx) {
+        return sqlSession.update(NS + "mergeStockNewKeyOnly", ctx);
+    }
+
     public int insertMapped(Map<String, Object> header) {
         return sqlSession.insert(NS + "insertStockMapped", header);
     }
