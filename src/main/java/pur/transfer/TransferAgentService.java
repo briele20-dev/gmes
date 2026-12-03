@@ -30,11 +30,11 @@ import static pur.transfer.TransferConst.*;
  *      - ERP 이체 처리중/결과미확인     : 자동처리 보류 (수동확인)
  *      - ERP 이체 성공, EMS 승인 미완료 : GEMS_APPROVAL 만 재시도
  *      - 그 외 (이력 없음, ERP 전 단계 오류) : 신규 처리
- *   INTAKE         STOCK_RAW_FCT 적재
- *   (기반려)       GEMS_REJECT_REASON 존재 -> GEMS_REJECT
+ *   INTAKE         STOCK_NEW_FCT 적재 + STOCK_MAPPED_FCT 헤더 생성 (FK 부모 행)
+ *   (기반려)       TRANS_REJT_REASON 존재 -> GEMS_REJECT
  *   STOCK_MAPPING  가용재고 = 총재고 - 라인재고
- *                  가용 >= 요청 : 전량, 0 < 가용 < 요청 : 부분, 가용 <= 0 : GEMS_REJECT
- *   ERP_MAPPING    필드/코드 매핑 -> STOCK_MAPPED_FCT 적재
+ *                  가용 >= 요청 : 전량이체, 가용 < 요청 : GEMS_REJECT (부분이체 없음)
+ *   ERP_MAPPING    필드/코드 매핑 -> STOCK_MAPPED_FCT 의 PI_* 컬럼 갱신
  *   ERP_TRANSFER   [IF-6] ERP 이체정보 전달
  *   GEMS_APPROVAL  [IF-2] EMS To Bin 변경 및 이체승인
  *   GEMS_REJECT    [IF-3] EMS 반려
@@ -53,7 +53,6 @@ public class TransferAgentService {
 
     /* 처리 결과 구분 (요약 집계용) */
     private static final String OUT_FULL      = "FULL";
-    private static final String OUT_PART      = "PART";
     private static final String OUT_RESUME    = "RESUME";
     private static final String OUT_REJECT    = "REJECT";
     private static final String OUT_DUPLICATE = "DUPLICATE";
@@ -78,7 +77,7 @@ public class TransferAgentService {
     @Value("${transfer.erp.default.PI_ZZPURCHASER_ID:}")
     private String defaultPurchaserId;
 
-    /* [TEMP] 청구목록 조회 경로 : IF(기본, 1번 IF 호출) / DB(STOCK_RAW_FCT_EMS 조회) */
+    /* [TEMP] 청구목록 조회 경로 : IF(기본, 1번 IF 호출) / DB(STOCK_NEW_FCT_EMS 조회) */
     private static final String REQUEST_LIST_SOURCE_DB = "DB";
     @Value("${transfer.test.request-list-source:IF}")
     private String requestListSource;
@@ -93,12 +92,12 @@ public class TransferAgentService {
      * ===================================================================== */
     public Map<String, Object> runTransferProcess() {
         Map<String, Object> summary = new LinkedHashMap<String, Object>();
-        for (String k : new String[] {"TOTAL", OUT_FULL, OUT_PART, OUT_RESUME, OUT_REJECT,
+        for (String k : new String[] {"TOTAL", OUT_FULL, OUT_RESUME, OUT_REJECT,
                 OUT_DUPLICATE, OUT_HOLD, OUT_SKIP, OUT_ERROR, OUT_UNKNOWN}) {
             summary.put(k, 0);
         }
 
-        // [IF-1] 재고 이체 청구목록 조회 (테스트 모드면 STOCK_RAW_FCT_EMS 조회)
+        // [IF-1] 재고 이체 청구목록 조회 (테스트 모드면 STOCK_NEW_FCT_EMS 조회)
         List<Map<String, Object>> list = getTransferRequestList();
         if (list == null || list.isEmpty()) {
             LOG.info("[TRANSFER] 이체 청구목록 없음. 프로세스 종료");
@@ -129,12 +128,12 @@ public class TransferAgentService {
     /**
      * 청구목록 조회.
      * [TEMP] 1번 IF 연동 전에는 transfer.test.request-list-source=DB 로 두고
-     *        STOCK_RAW_FCT_EMS 테이블을 EMS 응답 대신 사용한다.
+     *        STOCK_NEW_FCT_EMS 테이블을 EMS 응답 대신 사용한다.
      *        EMS 연동 완료 후 분기와 requestListSource 필드를 지우고 ifClient 호출만 남긴다.
      */
     private List<Map<String, Object>> getTransferRequestList() {
         if (REQUEST_LIST_SOURCE_DB.equalsIgnoreCase(requestListSource)) {
-            LOG.warn("[TRANSFER][TEST] 1번 IF 대신 STOCK_RAW_FCT_EMS 테이블에서 청구목록 조회");
+            LOG.warn("[TRANSFER][TEST] 1번 IF 대신 STOCK_NEW_FCT_EMS 테이블에서 청구목록 조회");
             return repository.selectTestEmsRequestList();
         }
         return ifClient.getTransferRequestList();
@@ -162,6 +161,7 @@ public class TransferAgentService {
         // 1) 이미 승인 완료 or 반려 처리된 건 -> 중복 반려
         if (approvalDoneCnt > 0 || rejectCnt > 0) {
             Map<String, Object> ctx = newContext(oid, repository.nextProcessId());
+            repository.insertMapped(ctx);   // STOCK_PROCESS_FCT FK 부모 행
             String reason = message(MSG_CD_DUPLICATE, DEFAULT_MSG_DUPLICATE);
             insertLog(ctx, STEP_INTAKE, STATUS_REJECTED, null, reason, reason);
             String out = reject(ctx, reason);
@@ -187,20 +187,22 @@ public class TransferAgentService {
     private String processNew(Map<String, Object> item, final String oid, List<Map<String, Object>> fieldMaps) {
         Map<String, Object> ctx = newContext(oid, repository.nextProcessId());
 
-        /* ---------- INTAKE : 원본 FCT 적재 ---------- */
-        Long logId = insertLog(ctx, STEP_INTAKE, STATUS_RECEIVED, null, null, null);
-        Map<String, Object> raw;
+        /* ---------- INTAKE : STOCK_NEW_FCT 적재 + STOCK_MAPPED_FCT 헤더 생성 ---------- */
+        // FK 때문에 STOCK_NEW_FCT -> STOCK_MAPPED_FCT(헤더) 를 먼저 만들어야 STOCK_PROCESS_FCT 이력을 남길 수 있다.
+        Map<String, Object> newRow;
         try {
-            raw = normalizeRaw(item);
-            repository.mergeRaw(raw);
+            newRow = normalizeNew(item);
+            repository.mergeNew(newRow);
+            repository.insertMapped(ctx);
         } catch (RuntimeException e) {
-            updateLog(logId, STATUS_ERROR, null, e.toString(), null, null);
+            // 부모 행이 없어 STOCK_PROCESS_FCT 이력을 남길 수 없다 -> 로그만 남기고, 다음 실행 때 신규로 재처리
+            LOG.error("[TRANSFER] INTAKE 실패 PARTREQ_OID={}", oid, e);
             return OUT_ERROR;
         }
-        updateLog(logId, STATUS_SUCCESS, null, null, null, null);
+        Long logId = insertLog(ctx, STEP_INTAKE, STATUS_SUCCESS, null, null, null);
 
         /* ---------- 기반려 건 ---------- */
-        String gemsRejectReason = str(raw.get(GEMS_REJECT_REASON));
+        String gemsRejectReason = str(newRow.get(TRANS_REJT_REASON));
         if (!isBlank(gemsRejectReason)) {
             LOG.info("[TRANSFER] 기반려 청구 -> 반려 PARTREQ_OID={}, 사유={}", oid, gemsRejectReason);
             return reject(ctx, gemsRejectReason);
@@ -209,48 +211,44 @@ public class TransferAgentService {
         /* ---------- STOCK_MAPPING : 가용재고 확인 ---------- */
         logId = insertLog(ctx, STEP_STOCK_MAPPING, STATUS_IN_PROGRESS, null, null, null);
 
-        BigDecimal totalStock = toDecimal(raw.get(TOTAL_STOCK_QTY));
-        BigDecimal lineStock  = toDecimal(raw.get(LINE_STOCK_QTY));
-        BigDecimal reqQty     = toDecimal(raw.get(TRANSFER_REQ_QTY));
+        BigDecimal totalStock = toDecimal(newRow.get(CURBAL));
+        BigDecimal lineStock  = toDecimal(newRow.get(LINE_INV));
+        BigDecimal reqQty     = toDecimal(newRow.get(TRANS_QTY));
         BigDecimal availQty   = totalStock.subtract(lineStock);
         String stockMsg = "총재고=" + plain(totalStock) + ", 라인재고=" + plain(lineStock)
                 + ", 가용재고=" + plain(availQty) + ", 요청수량=" + plain(reqQty);
 
         if (reqQty.signum() <= 0) {
             String reason = message(MSG_CD_INVALID_QTY, DEFAULT_MSG_INVALID_QTY);
-            updateLog(logId, STATUS_REJECTED, null, stockMsg, null, reason);
+            updateLog(logId, STATUS_REJECTED, null, stockMsg, reason);
             return reject(ctx, reason);
         }
         if (availQty.signum() <= 0) {
             String reason = message(MSG_CD_NO_STOCK, DEFAULT_MSG_NO_STOCK);
-            updateLog(logId, STATUS_REJECTED, null, stockMsg, null, reason);
+            updateLog(logId, STATUS_REJECTED, null, stockMsg, reason);
             return reject(ctx, reason);
         }
 
-        final BigDecimal transferQty;
-        final String transferType;
-        if (availQty.compareTo(reqQty) >= 0) {
-            transferQty  = reqQty;      // 전량이체
-            transferType = TRANSFER_TYPE_FULL;
-        } else {
-            transferQty  = availQty;    // 부분이체
-            transferType = TRANSFER_TYPE_PART;
+        // 전량 이체만 처리한다. 가용재고가 요청수량보다 적으면 부분이체 없이 반려한다.
+        if (availQty.compareTo(reqQty) < 0) {
+            String reason = message(MSG_CD_SHORT_STOCK, DEFAULT_MSG_SHORT_STOCK);
+            updateLog(logId, STATUS_REJECTED, null, stockMsg, reason);
+            return reject(ctx, reason);
         }
-        updateLog(logId, STATUS_SUCCESS, null,
-                stockMsg + ", 이체수량=" + plain(transferQty) + ", 이체유형=" + transferType, null, null);
+        updateLog(logId, STATUS_SUCCESS, null, stockMsg, null);
 
         /* ---------- ERP_MAPPING : ERP 변환 및 FCT 적재 ---------- */
         logId = insertLog(ctx, STEP_ERP_MAPPING, STATUS_IN_PROGRESS, null, null, null);
         Map<String, Object> mapped;
         try {
-            mapped = buildErpMapped(ctx, raw, availQty, transferQty, transferType, fieldMaps);
-            repository.insertMapped(mapped);
+            mapped = buildErpMapped(ctx, newRow, availQty, fieldMaps);
+            repository.updateMapped(mapped);
         } catch (RuntimeException e) {
             LOG.error("[TRANSFER] ERP 변환 실패 PARTREQ_OID={}", oid, e);
-            updateLog(logId, STATUS_ERROR, null, e.getMessage(), null, null);
+            updateLog(logId, STATUS_ERROR, null, e.getMessage(), null);
             return OUT_ERROR;
         }
-        updateLog(logId, STATUS_SUCCESS, null, null, null, null);
+        updateLog(logId, STATUS_SUCCESS, null, null, null);
 
         /* ---------- ERP_TRANSFER : [IF-6] ERP 이체정보 전달 ---------- */
         final Map<String, Object> erpRequest = toErpRequest(mapped);
@@ -265,7 +263,7 @@ public class TransferAgentService {
         }
 
         /* ---------- GEMS_APPROVAL : [IF-2] EMS To Bin 변경 및 이체승인 ---------- */
-        return approve(ctx, oid, raw.get(TO_BIN), transferType);
+        return approve(ctx, oid, newRow.get(TO_BIN), OUT_FULL);
     }
 
     /** ERP 이체는 끝났는데 EMS 승인이 실패했던 건 : 같은 PROCESS_ID 로 승인만 재시도 */
@@ -308,17 +306,16 @@ public class TransferAgentService {
      * ===================================================================== */
 
     /**
-     * STOCK_FIELD_MAP_MST(ERP 필드 <- EMS 필드) 로 1차 매핑한 뒤
-     * STOCK_CODE_MAP_MST 로 창고/사업장 코드를 ERP 코드로 바꾸고, 이체수량을 확정값으로 덮어쓴다.
+     * STOCK_FIELD_MAP_MST(ERP 필드 <- EMS 필드, 1:1 매핑 필드) 로 1차 매핑한 뒤
+     * STOCK_CODE_MAP_MST 코드로 매핑하는 4개 필드(PI_FWER, PI_FLGO, PI_TWER, PI_TLGO)를 채우고,
+     * 이체수량을 확정값으로 덮어쓴다.
      */
-    private Map<String, Object> buildErpMapped(Map<String, Object> ctx, Map<String, Object> raw,
-                                               BigDecimal availQty, BigDecimal transferQty, String transferType,
+    private Map<String, Object> buildErpMapped(Map<String, Object> ctx, Map<String, Object> newRow,
+                                               BigDecimal availQty,
                                                List<Map<String, Object>> fieldMaps) {
         // 매핑 원천값 : 원본 필드 + Agent 계산 필드
-        Map<String, Object> source = new HashMap<String, Object>(raw);
+        Map<String, Object> source = new HashMap<String, Object>(newRow);
         source.put(AVAIL_STOCK_QTY, availQty);
-        source.put(TRANSFER_QTY, transferQty);
-        source.put(TRANSFER_TYPE, transferType);
 
         Map<String, Object> mapped = new LinkedHashMap<String, Object>();
         mapped.put(PROCESS_ID, ctx.get(PROCESS_ID));
@@ -335,33 +332,48 @@ public class TransferAgentService {
             }
         }
 
-        // 2) 코드 매핑 : (EMS From 창고, EMS To 사업장) -> (ERP 창고, ERP 사업장)
-        String fromPlant = str(raw.get(FROM_PLANT));
-        String toSl      = str(raw.get(TO_SL));
-        Map<String, Object> code = repository.selectCodeMap(fromPlant, toSl);
-        if (code == null) {
-            throw new IllegalStateException("코드 매핑 없음 (STOCK_CODE_MAP_MST) FROM_PLANT="
-                    + fromPlant + ", TO_SL=" + toSl);
-        }
-        mapped.put(PI_FWER, code.get(ERP_PLANT));
-        mapped.put(PL_TLGO, code.get(ERP_SL));
+        // 2) 코드 매핑 (1:1 매핑이 아닌 필드) : STOCK_CODE_MAP_MST
+        //    From 창고(LOCATION = GEMS_LOCATION) 행 -> PI_FWER = ERP_PLANT, PI_FLGO = ERP_SL
+        //    To 사업장(TO_SITEID = GEMS_TO_SITEID) 행 -> PI_TWER = ERP_PLANT, PI_TLGO = ERP_SL
+        String gemsLocation = str(newRow.get(LOCATION));
+        String gemsToSiteid = str(newRow.get(TO_SITEID));
+        Map<String, Object> fromCode = pickCodeMap(
+                repository.selectCodeMapByLocation(gemsLocation), GEMS_LOCATION, gemsLocation);
+        Map<String, Object> toCode = pickCodeMap(
+                repository.selectCodeMapBySiteid(gemsToSiteid), GEMS_TO_SITEID, gemsToSiteid);
+        mapped.put(PI_FWER, fromCode.get(ERP_PLANT));
+        mapped.put(PI_FLGO, fromCode.get(ERP_SL));
+        mapped.put(PI_TWER, toCode.get(ERP_PLANT));
+        mapped.put(PI_TLGO, toCode.get(ERP_SL));
 
-        // 3) 이체수량은 항상 확정값
-        mapped.put(PI_MENGE, transferQty);
-
-        // 4) 기본값
+        // 3) 기본값
         putIfBlank(mapped, PI_BWTAR, defaultBwtar);
         putIfBlank(mapped, PI_EKGRP, defaultEkgrp);
         putIfBlank(mapped, PI_EKORG, defaultEkorg);
         putIfBlank(mapped, PI_ZZPURCHASER_ID, defaultPurchaserId);
 
-        // 5) 필수값 확인
+        // 4) 필수값 확인
         for (String k : ERP_REQUIRED_FIELDS) {
             if (isBlank(str(mapped.get(k)))) {
                 throw new IllegalStateException("ERP 필수값 누락: " + k);
             }
         }
         return mapped;
+    }
+
+    /** 코드 매핑 조회 결과가 정확히 1건인지 확인 (없거나 ERP 코드가 여러 개면 ERP_MAPPING ERROR) */
+    private static Map<String, Object> pickCodeMap(List<Map<String, Object>> rows, String keyName, String keyValue) {
+        if (isBlank(keyValue)) {
+            throw new IllegalStateException("코드 매핑 키 누락: " + keyName);
+        }
+        if (rows == null || rows.isEmpty()) {
+            throw new IllegalStateException("코드 매핑 없음 (STOCK_CODE_MAP_MST) " + keyName + "=" + keyValue);
+        }
+        if (rows.size() > 1) {
+            throw new IllegalStateException("코드 매핑 중복 (STOCK_CODE_MAP_MST) " + keyName + "=" + keyValue
+                    + " -> ERP 창고/사업장 값이 " + rows.size() + "종류");
+        }
+        return rows.get(0);
     }
 
     private Map<String, Object> toErpRequest(Map<String, Object> mapped) {
@@ -392,7 +404,6 @@ public class TransferAgentService {
         String status;
         String resultCd = null;
         String resultMsg = null;
-        String poNo = null;
         try {
             Map<String, Object> res = call.call();
             if (res == null) {
@@ -400,7 +411,6 @@ public class TransferAgentService {
             }
             resultCd  = str(res.get(RESULT_CD));
             resultMsg = str(res.get(RESULT_MSG));
-            poNo      = str(res.get(PE_EXPPURCHASEORDER));
             status = isSuccessCode(resultCd) ? STATUS_SUCCESS : STATUS_ERROR;
         } catch (RestClientResponseException e) {
             status    = STATUS_ERROR;
@@ -418,13 +428,12 @@ public class TransferAgentService {
             LOG.warn("[TRANSFER] {} {} PARTREQ_OID={}, RESULT_CD={}, RESULT_MSG={}",
                     stepCd, status, ctx.get(PARTREQ_OID), resultCd, resultMsg);
         }
-        updateLog(logId, status, resultCd, resultMsg, poNo, gemsReqReason);
+        updateLog(logId, status, resultCd, resultMsg, gemsReqReason);
 
         Map<String, Object> result = new HashMap<String, Object>();
         result.put(STATUS_CD, status);
         result.put(RESULT_CD, resultCd);
         result.put(RESULT_MSG, resultMsg);
-        result.put(PE_EXPPURCHASEORDER, poNo);
         return result;
     }
 
@@ -448,13 +457,12 @@ public class TransferAgentService {
     }
 
     private void updateLog(Long logId, String statusCd, String resultCd, String resultMsg,
-                           String poNo, String gemsReqReason) {
+                           String gemsReqReason) {
         Map<String, Object> log = new HashMap<String, Object>();
         log.put(LOG_ID, logId);
         log.put(STATUS_CD, statusCd);
         log.put(RESULT_CD, resultCd);
         log.put(RESULT_MSG, cut(resultMsg));
-        log.put(PE_EXPPURCHASEORDER, poNo);
         log.put(GEMS_REQ_REASON, cut(gemsReqReason));
         repository.updateProcessLog(log);
     }
@@ -479,14 +487,18 @@ public class TransferAgentService {
      * util
      * ===================================================================== */
 
-    /** 원본 Number 컬럼을 BigDecimal 로 정규화 (null 은 null 유지) */
-    private static Map<String, Object> normalizeRaw(Map<String, Object> item) {
-        Map<String, Object> raw = new HashMap<String, Object>(item);
-        for (String k : RAW_NUMBER_FIELDS) {
+    /**
+     * STOCK_NEW_FCT 적재용으로 정규화.
+     * Number 컬럼은 BigDecimal 로 바꾸고(null 은 null 유지), 처리유형 코드는 NEW_TRANSFER 로 고정한다.
+     */
+    private static Map<String, Object> normalizeNew(Map<String, Object> item) {
+        Map<String, Object> newRow = new HashMap<String, Object>(item);
+        for (String k : NEW_NUMBER_FIELDS) {
             Object v = item.get(k);
-            raw.put(k, v == null || v.toString().trim().isEmpty() ? null : toDecimal(v));
+            newRow.put(k, v == null || v.toString().trim().isEmpty() ? null : toDecimal(v));
         }
-        return raw;
+        newRow.put(PROCESS_TYPE_CD, PROCESS_TYPE_NEW_TRANSFER);
+        return newRow;
     }
 
     private String message(String msgCd, String defaultText) {

@@ -11,7 +11,7 @@ import org.springframework.stereotype.Repository;
 /**
  * 재고이체 테이블 접근 (MyBatis, Map 기반).
  *
- * STOCK_RAW_FCT / STOCK_MAPPED_FCT / STOCK_PROCESS_FCT
+ * STOCK_NEW_FCT / STOCK_MAPPED_FCT / STOCK_PROCESS_FCT
  * STOCK_FIELD_MAP_MST / STOCK_CODE_MAP_MST / STOCK_MSG_MAP_MST
  *
  * 주의 : 상태 이력(IN_PROGRESS 등)이 외부 IF 호출 전에 바로 커밋되어야 하므로
@@ -32,17 +32,26 @@ public class TransferRepository {
         return sqlSession.selectOne(NS + "selectNextProcessId");
     }
 
-    /* ---------------- STOCK_RAW_FCT ---------------- */
+    /* ---------------- STOCK_NEW_FCT ---------------- */
 
-    /** 원본 적재 (기존 건이면 갱신) */
-    public int mergeRaw(Map<String, Object> raw) {
-        return sqlSession.update(NS + "mergeStockRaw", raw);
+    /** 신규 팩트 적재 (기존 건이면 최신 EMS 값으로 갱신) */
+    public int mergeNew(Map<String, Object> newRow) {
+        return sqlSession.update(NS + "mergeStockNew", newRow);
     }
 
     /* ---------------- STOCK_MAPPED_FCT ---------------- */
 
-    public int insertMapped(Map<String, Object> mapped) {
-        return sqlSession.insert(NS + "insertStockMapped", mapped);
+    /**
+     * 처리 헤더 행 생성 (PROCESS_ID, PARTREQ_OID, FOLLOWUP_ID).
+     * STOCK_PROCESS_FCT 가 PROCESS_ID 를 참조하므로 상태 이력보다 먼저 만들어야 한다.
+     */
+    public int insertMapped(Map<String, Object> header) {
+        return sqlSession.insert(NS + "insertStockMapped", header);
+    }
+
+    /** ERP_MAPPING 단계 결과(PI_* 컬럼) 갱신 */
+    public int updateMapped(Map<String, Object> mapped) {
+        return sqlSession.update(NS + "updateStockMapped", mapped);
     }
 
     public Map<String, Object> selectMappedByProcessId(String processId) {
@@ -80,8 +89,8 @@ public class TransferRepository {
     /* ---------------- [TEMP] 1번 IF 연동 전 테스트용 ---------------- */
 
     /**
-     * [TEMP] EMS 청구목록 대신 STOCK_RAW_FCT_EMS 테이블 조회.
-     * 1번 IF 응답과 같은 형태(STOCK_RAW_FCT 컬럼명 키의 Map 목록)로 반환한다.
+     * [TEMP] EMS 청구목록 대신 STOCK_NEW_FCT_EMS 테이블 조회.
+     * 1번 IF 응답과 같은 형태(STOCK_NEW_FCT 컬럼명 키의 Map 목록)로 반환한다.
      * EMS 연동 완료 후 삭제.
      */
     public List<Map<String, Object>> selectTestEmsRequestList() {
@@ -95,12 +104,21 @@ public class TransferRepository {
         return sqlSession.selectList(NS + "selectFieldMapList");
     }
 
-    /** STOCK_CODE_MAP_MST : EMS From 창고 + EMS To 사업장 -> ERP 창고/사업장 */
-    public Map<String, Object> selectCodeMap(String gemsFromPlantCd, String gemsToSlCd) {
+    /**
+     * STOCK_CODE_MAP_MST : EMS From 창고 코드(GEMS_LOCATION) -> ERP 창고/사업장 (ERP_PLANT, ERP_SL).
+     * 중복 제거(DISTINCT)한 목록을 돌려주므로 1건이 아니면 매핑이 없거나 모호한 것이다.
+     */
+    public List<Map<String, Object>> selectCodeMapByLocation(String gemsLocation) {
         Map<String, Object> param = new HashMap<String, Object>();
-        param.put("GEMS_FROM_PLANT_CD", gemsFromPlantCd);
-        param.put("GEMS_TO_SL_CD", gemsToSlCd);
-        return sqlSession.selectOne(NS + "selectCodeMap", param);
+        param.put(TransferConst.GEMS_LOCATION, gemsLocation);
+        return sqlSession.selectList(NS + "selectCodeMapByLocation", param);
+    }
+
+    /** STOCK_CODE_MAP_MST : EMS To 사업장 코드(GEMS_TO_SITEID) -> ERP 창고/사업장 (ERP_PLANT, ERP_SL) */
+    public List<Map<String, Object>> selectCodeMapBySiteid(String gemsToSiteid) {
+        Map<String, Object> param = new HashMap<String, Object>();
+        param.put(TransferConst.GEMS_TO_SITEID, gemsToSiteid);
+        return sqlSession.selectList(NS + "selectCodeMapBySiteid", param);
     }
 
     /** STOCK_MSG_MAP_MST 메시지 문구 */
