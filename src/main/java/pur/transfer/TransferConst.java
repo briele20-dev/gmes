@@ -132,6 +132,7 @@ public final class TransferConst {
     public static final String STATUS_REJECTED    = "REJECTED";    // 반려
     public static final String STATUS_ERROR       = "ERROR";       // 기술오류
     public static final String STATUS_UNKNOWN     = "UNKNOWN";     // 결과 미확인
+    public static final String STATUS_ERROR_CONFIRMED = "ERROR_CONFIRMED"; // 재시도 횟수 초과, 최종 오류 확정 (종료)
 
     /* ----- 처리 결과 구분 (실행 요약 집계용) ----- */
     public static final String OUT_FULL      = "FULL";      // 신규이체 완료 (전량)
@@ -143,6 +144,7 @@ public final class TransferConst {
     public static final String OUT_SKIP      = "SKIP";      // 처리 대상 아님
     public static final String OUT_ERROR     = "ERROR";
     public static final String OUT_UNKNOWN   = "UNKNOWN";
+    public static final String OUT_CONFIRMED = "ERROR_CONFIRMED"; // 재시도 초과로 최종 오류 확정
 
     /* =====================================================================
      * 4~6. 매핑 마스터

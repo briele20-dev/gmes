@@ -123,6 +123,31 @@ public class TransferRepository {
     }
 
     /**
+     * IF 단계 실패 횟수 : 같은 PARTREQ_OID, 처리유형, 단계의 ERROR / UNKNOWN / ERROR_CONFIRMED 이력 건수.
+     * 재시도 횟수 판단용 (이번 실패 이력까지 포함).
+     */
+    public int countStepFailures(Map<String, Object> ctx, String stepCd) {
+        Map<String, Object> param = new HashMap<String, Object>();
+        param.put(TransferConst.PARTREQ_OID, ctx.get(TransferConst.PARTREQ_OID));
+        param.put(TransferConst.PROCESS_TYPE_CD, ctx.get(TransferConst.PROCESS_TYPE_CD));
+        param.put(TransferConst.STEP_CD, stepCd);
+        Integer cnt = sqlSession.selectOne(NS + "countStepFailures", param);
+        return cnt == null ? 0 : cnt.intValue();
+    }
+
+    /**
+     * 재시도 대상 : 가장 최근에 실패(ERROR / UNKNOWN)한 ERP_TRANSFER 또는 GEMS_REJECT 이력.
+     * LOG_ID, PROCESS_ID, FOLLOWUP_ID, STEP_CD, GEMS_REQ_REASON. 없으면 null.
+     * (GEMS_APPROVAL / GEMS_RESTORE 재시도는 ERP_DONE_PROCESS_ID 로 판단한다)
+     */
+    public Map<String, Object> selectRetryTarget(String partreqOid, String processTypeCd) {
+        Map<String, Object> param = new HashMap<String, Object>();
+        param.put(TransferConst.PARTREQ_OID, partreqOid);
+        param.put(TransferConst.PROCESS_TYPE_CD, processTypeCd);
+        return sqlSession.selectOne(NS + "selectRetryTarget", param);
+    }
+
+    /**
      * 후속처리 원이체 : 같은 PARTREQ_OID 의 신규이체(NEW_TRANSFER) 중 ERP 이체가 성공한 마지막 처리의
      * STOCK_MAPPED_FCT 행 (ERP 에 실제로 보낸 PI_* 값). 없으면 null.
      */
@@ -141,6 +166,15 @@ public class TransferRepository {
      */
     public List<Map<String, Object>> selectTestEmsRequestList() {
         return sqlSession.selectList(NS + "selectTestEmsRequestList");
+    }
+
+    /**
+     * [TEMP] EMS 후속처리 대상(5번 IF) 대신 STOCK_FU_FCT_EMS 테이블 조회.
+     * 5번 IF 응답과 같은 형태(응답 필드명 키의 Map 목록)로 반환한다.
+     * EMS 연동 완료 후 삭제.
+     */
+    public List<Map<String, Object>> selectTestFollowUpList() {
+        return sqlSession.selectList(NS + "selectTestFollowUpList");
     }
 
     /* ---------------- 매핑 마스터 ---------------- */

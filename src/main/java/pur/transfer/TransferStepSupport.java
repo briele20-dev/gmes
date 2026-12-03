@@ -9,6 +9,7 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientResponseException;
@@ -32,6 +33,13 @@ public class TransferStepSupport {
 
     @Autowired
     private TransferRepository repository;
+
+    /**
+     * IF 단계 최대 재시도 횟수 (최초 호출 제외). 재시도는 다음 배치 때 한다.
+     * 최초 1회 + 재시도 2회 = 3회 실패하면 ERROR_CONFIRMED 로 종료한다.
+     */
+    @Value("${transfer.retry.max:2}")
+    private int maxRetry;
 
     /** 외부 IF 호출 */
     public interface IfCall {
@@ -104,7 +112,10 @@ public class TransferStepSupport {
      *   <li>HTTP 5xx, 연결 실패                             : ERROR (상대 장애 -> 반려하지 않음)</li>
      *   <li>응답 대기 중 타임아웃 (상대 처리 여부 모름)     : UNKNOWN</li>
      * </ul>
-     * 결과 Map : STATUS_CD, RESULT_CD, RESULT_MSG, LOG_ID, STEP_RESPONDED(Boolean)
+     * <p>재시도 : 재시도 대상 실패(UNKNOWN, 상대가 응답하지 않은 ERROR, EMS 단계의 ERROR)는 다음 배치 때 다시 호출하고,
+     * 같은 PARTREQ_OID / 처리유형 / 단계의 실패 횟수가 최대 재시도 횟수를 넘으면
+     * 이력을 ERROR_CONFIRMED 로 갱신하고 종료한다. (ERP 가 실패로 응답해 반려하는 건은 재시도 대상이 아니다)
+     * <p>결과 Map : STATUS_CD, RESULT_CD, RESULT_MSG, LOG_ID, STEP_RESPONDED(Boolean)
      * 이력 갱신이 실패하면 IN_PROGRESS 가 남으므로 다음 실행 때 보류 대상이 된다.
      */
     public Map<String, Object> runExternalStep(Map<String, Object> ctx, String stepCd,
@@ -145,6 +156,16 @@ public class TransferStepSupport {
         }
         updateLog(logId, status, resultCd, resultMsg, gemsReqReason);
 
+        if (isRetryableFailure(stepCd, status, responded)) {
+            int failCnt = repository.countStepFailures(ctx, stepCd);
+            if (failCnt > maxRetry) {
+                LOG.error("[TRANSFER] {} 재시도 {}회 초과 -> 최종 오류 확정(ERROR_CONFIRMED) PARTREQ_OID={}",
+                        stepCd, maxRetry, ctx.get(PARTREQ_OID));
+                status = STATUS_ERROR_CONFIRMED;
+                updateLog(logId, status, resultCd, resultMsg, gemsReqReason);
+            }
+        }
+
         Map<String, Object> result = new HashMap<String, Object>();
         result.put(STATUS_CD, status);
         result.put(RESULT_CD, resultCd);
@@ -154,11 +175,28 @@ public class TransferStepSupport {
         return result;
     }
 
+    /**
+     * 다음 배치 때 재시도할 실패인지.
+     * UNKNOWN(타임아웃)은 항상 재시도 대상이다. ERROR 는 ERP_TRANSFER 가 실패로 응답한 경우(반려 대상)만 제외한다.
+     */
+    private static boolean isRetryableFailure(String stepCd, String status, boolean responded) {
+        if (STATUS_UNKNOWN.equals(status)) {
+            return true;
+        }
+        if (!STATUS_ERROR.equals(status)) {
+            return false;
+        }
+        return !(STEP_ERP_TRANSFER.equals(stepCd) && responded);
+    }
+
     /** 단계 결과 -> 요약 구분 */
     public static String outcome(Map<String, Object> stepResult, String successOutcome) {
         Object status = stepResult.get(STATUS_CD);
         if (STATUS_SUCCESS.equals(status)) {
             return successOutcome;
+        }
+        if (STATUS_ERROR_CONFIRMED.equals(status)) {
+            return OUT_CONFIRMED;
         }
         return STATUS_UNKNOWN.equals(status) ? OUT_UNKNOWN : OUT_ERROR;
     }
@@ -181,8 +219,9 @@ public class TransferStepSupport {
     /**
      * 외부 IF 단계(runExternalStep) 실패 후 처리 (IF-03 2>, 3>).
      * <ul>
-     *   <li>UNKNOWN (응답 대기 중 타임아웃) : 상대가 처리했을 수 있으므로 반려하지 않는다 -> UNKNOWN (다음 실행 때 보류)</li>
-     *   <li>상대가 응답하지 않은 ERROR (연결 실패 등) : 반려하지 않는다 -> ERROR (다음 실행 때 재처리)</li>
+     *   <li>ERROR_CONFIRMED (재시도 초과) : 반려하지 않고 종료</li>
+     *   <li>UNKNOWN (응답 대기 중 타임아웃) : 상대가 처리했을 수 있으므로 반려하지 않는다 -> UNKNOWN (다음 배치 때 재시도)</li>
+     *   <li>상대가 응답하지 않은 ERROR (연결 실패, 5xx 등) : 반려하지 않는다 -> ERROR (다음 배치 때 재시도)</li>
      *   <li>상대가 실패로 응답 : 응답 메시지가 있으면 그 메시지를, 없으면 STOCK_MSG_MAP_MST 문구를
      *       반려사유로 정하고, 실패한 단계의 STOCK_PROCESS_FCT 이력에 반려사유를 갱신한 뒤 반려 요청</li>
      * </ul>
@@ -190,6 +229,9 @@ public class TransferStepSupport {
     public String rejectOnStepFailure(Map<String, Object> ctx, Map<String, Object> stepResult,
                                       String msgCd, String defaultMsg) {
         String status = str(stepResult.get(STATUS_CD));
+        if (STATUS_ERROR_CONFIRMED.equals(status)) {
+            return OUT_CONFIRMED;
+        }
         if (STATUS_UNKNOWN.equals(status)) {
             return OUT_UNKNOWN;
         }

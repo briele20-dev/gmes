@@ -25,8 +25,10 @@ import static pur.transfer.TransferUtils.*;
  * 건별:
  *   (중복/재처리 판단) STOCK_PROCESS_FCT 기처리 이력 확인
  *      - 승인완료 or 반려이력 있음      : 중복 -> GEMS_REJECT
- *      - ERP 이체 처리중/결과미확인     : 자동처리 보류 (수동확인)
+ *      - ERROR_CONFIRMED 이력 있음      : 재시도 초과로 종료된 건 -> 건너뜀
+ *      - ERP 이체 IN_PROGRESS 로 남음   : 자동처리 보류 (수동확인)
  *      - ERP 이체 성공, EMS 승인 미완료 : GEMS_APPROVAL 만 재시도
+ *      - ERP 이체 / EMS 반려가 ERROR, UNKNOWN : 같은 PROCESS_ID 로 그 단계만 재시도 (최대 2회)
  *      - 그 외 (이력 없음, ERP 전 단계 오류) : 신규 처리
  *   INTAKE         STOCK_NEW_FCT 적재 + STOCK_MAPPED_FCT 헤더 생성 (FK 부모 행)
  *   (기반려)       TRANS_REJT_REASON 존재 -> GEMS_REJECT
@@ -77,7 +79,7 @@ public class TransferAgentService {
     public Map<String, Object> runTransferProcess() {
         Map<String, Object> summary = new LinkedHashMap<String, Object>();
         for (String k : new String[] {"TOTAL", OUT_FULL, OUT_RESUME, OUT_REJECT,
-                OUT_DUPLICATE, OUT_HOLD, OUT_SKIP, OUT_ERROR, OUT_UNKNOWN}) {
+                OUT_DUPLICATE, OUT_HOLD, OUT_SKIP, OUT_ERROR, OUT_UNKNOWN, OUT_CONFIRMED}) {
             summary.put(k, 0);
         }
 
@@ -141,6 +143,13 @@ public class TransferAgentService {
         int erpPendingCnt   = toInt(prior.get("ERP_PENDING_CNT"));
         int approvalDoneCnt = toInt(prior.get("APPROVAL_DONE_CNT"));
         int rejectCnt       = toInt(prior.get("REJECT_CNT"));
+        int confirmedCnt    = toInt(prior.get("CONFIRMED_CNT"));
+
+        // 0) 재시도 초과로 최종 오류가 확정된 건 -> 더 처리하지 않는다
+        if (confirmedCnt > 0) {
+            LOG.info("[TRANSFER] 최종 오류 확정(ERROR_CONFIRMED) 건 -> 건너뜀 PARTREQ_OID={}", oid);
+            return OUT_SKIP;
+        }
 
         // 1) 이미 승인 완료 or 반려 처리된 건 -> 중복 반려
         if (approvalDoneCnt > 0 || rejectCnt > 0) {
@@ -152,9 +161,9 @@ public class TransferAgentService {
             return OUT_REJECT.equals(out) ? OUT_DUPLICATE : out;
         }
 
-        // 2) ERP 이체 결과 미확인 -> 이중 이체 위험, 자동처리 보류
+        // 2) ERP 이체가 IN_PROGRESS 로 남음 (이력 갱신 실패 등) -> 이중 이체 위험, 자동처리 보류
         if (erpPendingCnt > 0) {
-            LOG.warn("[TRANSFER] ERP 이체 처리중/결과미확인 이력 존재 -> 보류 (수동확인 필요) PARTREQ_OID={}", oid);
+            LOG.warn("[TRANSFER] ERP 이체 처리중 이력 존재 -> 보류 (수동확인 필요) PARTREQ_OID={}", oid);
             return OUT_HOLD;
         }
 
@@ -163,7 +172,13 @@ public class TransferAgentService {
             return resumeApproval(item, oid, erpDoneProcessId);
         }
 
-        // 4) 신규 처리 (이력 없음 or ERP 이체 전 단계에서 실패했던 건)
+        // 4) 직전 ERP 이체 / EMS 반려가 ERROR, UNKNOWN(타임아웃) -> 같은 PROCESS_ID 로 그 단계만 재시도
+        Map<String, Object> retry = repository.selectRetryTarget(oid, PROCESS_TYPE_NEW_TRANSFER);
+        if (retry != null) {
+            return retryStep(item, oid, retry);
+        }
+
+        // 5) 신규 처리 (이력 없음 or ERP 이체 전 단계에서 실패했던 건)
         return processNew(item, oid, fieldMaps);
     }
 
@@ -253,6 +268,43 @@ public class TransferAgentService {
         String reason = step.message(msgCd, defaultMsg);
         step.updateLog(logId, STATUS_REJECTED, null, stockMsg, reason);
         return step.reject(ctx, reason);
+    }
+
+    /**
+     * 실패(ERROR / UNKNOWN)했던 ERP_TRANSFER, GEMS_REJECT 재시도 (다음 배치 때 1회씩).
+     * 같은 PROCESS_ID 로 이력을 이어 남기고, 실패 횟수가 최대 재시도 횟수를 넘으면
+     * TransferStepSupport.runExternalStep 에서 ERROR_CONFIRMED 로 확정한다.
+     */
+    private String retryStep(Map<String, Object> item, String oid, Map<String, Object> retry) {
+        String processId = str(retry.get(PROCESS_ID));
+        String stepCd    = str(retry.get(STEP_CD));
+        Map<String, Object> ctx = newContext(oid, processId);
+        LOG.info("[TRANSFER] {} 재시도 PARTREQ_OID={}, PROCESS_ID={}", stepCd, oid, processId);
+
+        if (STEP_GEMS_REJECT.equals(stepCd)) {
+            // 처음 보내려던 반려사유 그대로
+            String out = step.reject(ctx, str(retry.get(GEMS_REQ_REASON)));
+            return OUT_REJECT.equals(out) ? OUT_RESUME : out;
+        }
+
+        // ERP_TRANSFER : 저장해 둔 변환 데이터(STOCK_MAPPED_FCT)로 다시 전달
+        Map<String, Object> mapped = repository.selectMappedByProcessId(processId);
+        if (mapped == null) {
+            LOG.error("[TRANSFER] ERP 이체 재시도 불가 - 변환 데이터 없음 PROCESS_ID={}", processId);
+            step.insertLog(ctx, STEP_ERP_TRANSFER, STATUS_ERROR_CONFIRMED, null, "STOCK_MAPPED_FCT 데이터 없음", null);
+            return OUT_CONFIRMED;
+        }
+        final Map<String, Object> erpRequest = toErpRequest(mapped);
+        Map<String, Object> erpResult = step.runExternalStep(ctx, STEP_ERP_TRANSFER, null,
+                new TransferStepSupport.IfCall() {
+                    public Map<String, Object> call() {
+                        return ifClient.sendTransferToErp(erpRequest);
+                    }
+                });
+        if (!STATUS_SUCCESS.equals(erpResult.get(STATUS_CD))) {
+            return step.rejectOnStepFailure(ctx, erpResult, MSG_CD_ERP_FAIL, DEFAULT_MSG_ERP_FAIL);
+        }
+        return approve(ctx, normalizeNew(item), toDecimal(mapped.get(PI_MENGE)), OUT_RESUME);
     }
 
     /** ERP 이체는 끝났는데 EMS 승인이 실패했던 건 : 같은 PROCESS_ID 로 승인만 재시도 */

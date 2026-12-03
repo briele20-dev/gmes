@@ -127,7 +127,8 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | SUCCESS | 성공 |
 | REJECTED | 반려 |
 | ERROR | 기술오류 |
-| UNKNOWN | 결과 미확인 |
+| UNKNOWN | 결과 미확인 (타임아웃) |
+| ERROR_CONFIRMED | 재시도 횟수를 넘겨 최종 오류로 확정, 종료 |
 
 ---
 
@@ -148,9 +149,10 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | RESUME | EMS 승인 재시도 성공 |
 | REJECT | 반려 완료 |
 | DUPLICATE | 중복으로 반려 |
-| HOLD | ERP 결과 미확인 이력이 있어 보류 |
+| HOLD | ERP 이체가 IN_PROGRESS로 남아 있어 보류 |
 | SKIP | 같은 응답 안의 중복이라 건너뜀 |
-| ERROR / UNKNOWN | 기술오류 / 결과 미확인 |
+| ERROR / UNKNOWN | 기술오류 / 결과 미확인 (다음 배치에서 재시도) |
+| ERROR_CONFIRMED | 재시도 초과로 최종 오류 확정 |
 
 ### 5.2 중복·재처리 판단
 
@@ -159,9 +161,11 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | 이전 처리 이력 | 처리 | 결과 |
 |---|---|---|
 | 같은 응답 안에 같은 PARTREQ_OID가 또 있음 | 건너뜀. 반려를 보내면 정상인 앞 건까지 반려될 수 있기 때문 | SKIP |
-| EMS 승인 성공, 또는 반려 이력 있음(기술오류 제외) | 중복 반려 (`GEMS_REJECT`) | DUPLICATE |
-| ERP 이체가 IN_PROGRESS 또는 UNKNOWN | 이중 이체 위험이 있어 자동처리 보류, 수동 확인 필요 | HOLD |
+| ERROR_CONFIRMED 이력 있음 | 재시도 초과로 종료된 건이라 더 처리하지 않음 | SKIP |
+| EMS 승인 성공, 또는 반려 성공 이력 있음 | 중복 반려 (`GEMS_REJECT`) | DUPLICATE |
+| ERP 이체가 IN_PROGRESS로 남음 | 이중 이체 위험이 있어 자동처리 보류, 수동 확인 필요 | HOLD |
 | ERP 이체 성공, EMS 승인만 미완료 | 같은 PROCESS_ID로 `GEMS_APPROVAL`만 재시도 | RESUME |
+| 직전 `ERP_TRANSFER` 또는 `GEMS_REJECT`가 ERROR / UNKNOWN | 같은 PROCESS_ID로 그 단계만 재시도 (`ERP_TRANSFER`는 저장된 변환 데이터, `GEMS_REJECT`는 저장된 반려사유 사용) | RESUME |
 | 이력 없음, 또는 ERP 이체 전 단계에서 오류 | 새 PROCESS_ID로 처음부터 처리 | FULL / REJECT |
 
 ### 5.3 신규 처리 단계 (`processNew`)
@@ -190,9 +194,9 @@ GEMS_APPROVAL   2번 IF: EMS To Bin 변경(세 번째 자리 8) 및 이체승인
   - 값 길이·형식 오류처럼 원본 데이터 때문에 실패한 경우는 키만으로 적재할 수 있어 이력이 남습니다. DB 장애처럼 이것마저 실패하면 로그(`INTAKE 실패 이력 기록 불가`)에만 남습니다.
   - INTAKE ERROR는 중복·보류 판단에 쓰이지 않으므로, 다음 실행 때 같은 건을 신규로 다시 처리합니다. 이때 `STOCK_NEW_FCT` 행은 전체 값으로 갱신됩니다.
 - STOCK_MAPPING 단계의 RESULT_MSG에는 총재고, 라인재고, 가용재고, 요청수량, 이체수량, 이체유형이 남습니다.
-- ERP_TRANSFER 실패 처리는 5.5의 반려 규칙을 따릅니다. ERP가 실패로 응답하면 반려하고, 연결 실패나 5xx면 다음 실행 때 재처리하고, UNKNOWN이면 수동 확인 전까지 보류합니다.
+- ERP_TRANSFER 실패 처리는 5.5의 반려 규칙을 따릅니다. ERP가 실패로 응답하면 반려하고, 연결 실패, 5xx, 타임아웃(UNKNOWN)이면 다음 배치 때 `ERP_TRANSFER`만 재시도합니다 (5.5의 재시도 규칙).
 - ERP_MAPPING 실패(코드 매핑 없음 등)는 마스터 데이터 문제일 가능성이 높아 반려하지 않고 ERROR로 남깁니다. 마스터를 보완하면 다음 실행 때 재처리됩니다.
-- GEMS_APPROVAL이 실패하면 ERP 이체는 이미 끝난 상태이므로 반려하지 않고, 다음 실행 때 승인만 재시도합니다.
+- GEMS_APPROVAL이 실패하면 ERP 이체는 이미 끝난 상태이므로 반려하지 않고, 다음 배치 때 승인만 재시도합니다 (최대 2회, 5.5의 재시도 규칙).
 
 ### 5.4 ERP 변환 (`buildErpMapped`)
 
@@ -225,12 +229,26 @@ ERP에는 `ERP_REQUEST_FIELDS`에 정의한 `PARTREQ_OID`와 PI_* 필드 10개�
 |---|---|---|
 | HTTP 2xx, RESULT_CD가 성공 코드(S, SUCCESS, 0000, 200)이거나 없음 | SUCCESS | - |
 | HTTP 2xx + 실패 RESULT_CD, HTTP 4xx (상대가 실패로 응답) | ERROR | 예 |
-| HTTP 5xx, 연결 실패 (상대 장애) | ERROR | 아니요 (다음 실행 때 재처리) |
-| 요청 후 응답 대기 중 타임아웃 (상대 처리 여부를 모름) | UNKNOWN | 아니요 (수동 확인 전까지 보류) |
+| HTTP 5xx, 연결 실패 (상대 장애) | ERROR | 아니요 (다음 배치 때 재시도) |
+| 요청 후 응답 대기 중 타임아웃 (상대 처리 여부를 모름) | UNKNOWN | 아니요 (다음 배치 때 재시도) |
 
 - 응답의 `RESULT_CD`, `RESULT_MSG`를 이력에 저장합니다.
 - 반려 단계에서는 EMS로 보낸 반려사유를 `GEMS_REQ_REASON`에 저장합니다.
 - 상태 갱신 자체가 실패하면 `IN_PROGRESS`가 남습니다. ERP_TRANSFER, GEMS_RESTORE라면 다음 실행 때 보류 대상이 되므로 이중 처리를 막을 수 있습니다.
+
+**재시도 규칙 (IF 응답 오류, 타임아웃)**
+
+- 대상은 외부 IF 호출 단계의 다음 실패입니다.
+  - 타임아웃(UNKNOWN)
+  - 상대가 응답하지 않은 ERROR (5xx, 연결 실패)
+  - GEMS_APPROVAL, GEMS_RESTORE, GEMS_REJECT의 모든 ERROR
+- 상대가 실패로 응답해 반려하는 `ERP_TRANSFER`(위 표의 반려 대상 "예")는 재시도하지 않고 바로 반려합니다.
+- 재시도 주기는 다음 배치입니다. 신규이체는 다음 `runTransferProcess` 실행 때, 후속처리는 다음 1분 주기 때 합니다. 한 배치에서 같은 건을 여러 번 호출하지 않습니다.
+- 최대 재시도는 2회입니다 (`transfer.retry.max`). 최초 호출 1회와 재시도 2회, 총 3회 호출해 모두 실패하면 마지막 이력의 `STATUS_CD`를 `ERROR_CONFIRMED`로 바꾸고 종료합니다. 이후 배치에서는 SKIP하고 반려도 보내지 않습니다.
+- 실패 횟수는 `STOCK_PROCESS_FCT`에서 같은 PARTREQ_OID, 처리유형, 단계의 ERROR / UNKNOWN / ERROR_CONFIRMED 이력 건수로 셉니다 (`countStepFailures`).
+- 재시도는 같은 PROCESS_ID로 이력을 이어 남기고 실패한 단계부터 다시 합니다. `selectRetryTarget`이 가장 최근에 실패한 `ERP_TRANSFER` / `GEMS_REJECT` 이력을 찾습니다. ERP_TRANSFER는 `STOCK_MAPPED_FCT`에 저장된 변환 데이터를, GEMS_REJECT는 이력에 저장된 반려사유를 그대로 씁니다. GEMS_APPROVAL, GEMS_RESTORE는 ERP 이체 성공 이력(`ERP_DONE_PROCESS_ID`)으로 찾아 이어서 합니다.
+- **주의**: ERP_TRANSFER가 타임아웃(UNKNOWN)이어도 재시도합니다. ERP가 같은 PARTREQ_OID를 중복 요청으로 걸러내지 못하면 이중 이체가 될 수 있습니다. ERP 이체가 `IN_PROGRESS`로 남은 경우(이력 갱신 실패)는 기존처럼 보류하고 수동 확인합니다.
+- INTAKE, STOCK_MAPPING, ERP_MAPPING 같은 내부 단계의 오류는 이 규칙의 대상이 아니며 기존대로 다음 배치에서 다시 처리합니다.
 
 **외부 IF 실패 시 반려 규칙 (IF-03, `rejectOnStepFailure`)**
 
@@ -292,9 +310,11 @@ ERP 이체(신규이체)와 ERP 역이체(후속처리)가 위 표의 "반려 �
 | 이전 처리 이력 | 처리 | 결과 |
 |---|---|---|
 | 같은 응답 안에 같은 PARTREQ_OID + 처리유형 | 건너뜀 | SKIP |
-| To Bin 원복 성공, 또는 반려 이력 있음(기술오류 제외) | 중복. 대상 아님 (반려하지 않음) | DUPLICATE |
-| ERP 역이체 또는 To Bin 원복이 IN_PROGRESS / UNKNOWN | 처리중. 보류 (수동 확인) | HOLD |
+| ERROR_CONFIRMED 이력 있음 | 재시도 초과로 종료된 건. 대상 아님 (반려하지 않음) | SKIP |
+| To Bin 원복 성공, 또는 반려 성공 이력 있음 | 중복. 대상 아님 (반려하지 않음) | DUPLICATE |
+| ERP 역이체 또는 To Bin 원복이 IN_PROGRESS로 남음 | 처리중. 보류 (수동 확인) | HOLD |
 | ERP 역이체 성공, To Bin 원복 미완료 | 같은 PROCESS_ID로 `GEMS_RESTORE`만 재시도 | RESUME |
+| 직전 `ERP_TRANSFER`(역이체) 또는 `GEMS_REJECT`가 ERROR / UNKNOWN | 같은 PROCESS_ID로 그 단계만 재시도 | RESUME |
 | 그 외 | 새 FOLLOWUP_ID, PROCESS_ID로 처리 | RESTORED / REJECT 등 |
 
 ### 처리 단계
@@ -316,7 +336,7 @@ GEMS_RESTORE             4번 IF: EMS To Bin 원복 요청                     S
 ```
 
 - **역변환 기준**: 원이체 때 ERP에 실제로 보낸 값(`STOCK_MAPPED_FCT`)을 뒤집습니다. 마스터를 다시 조회하지 않으므로, 원이체 이후 코드 매핑이 바뀌어도 원이체와 정확히 반대로 움직입니다.
-- **원복 실패**: ERP 역이체가 이미 끝났으므로 반려하지 않습니다. 다음 실행 때 원복만 재시도합니다.
+- **원복 실패**: ERP 역이체가 이미 끝났으므로 반려하지 않습니다. 다음 1분 주기 때 원복만 재시도합니다 (최대 2회, 초과하면 ERROR_CONFIRMED). 재시도 규칙은 5.5와 같습니다.
 - **원이체가 없는 건**: `STOCK_FU_FCT`가 `STOCK_NEW_FCT`를 FK로 참조하므로, `STOCK_NEW_FCT` 행이 없으면 키 컬럼만으로 만든 뒤 적재하고 반려 이력을 남깁니다.
 - **INTAKE 실패**: 신규이체와 같이 `recordIntakeError`가 키 컬럼만으로 부모 행(`STOCK_NEW_FCT`, `STOCK_FU_FCT`, `STOCK_MAPPED_FCT`)을 만들고 `INTAKE / ERROR` 이력을 남깁니다.
 - **FOLLOWUP_ID**: `FU` + `YYYYMMDD` + 10자리 순번(`SEQ_STOCK_FOLLOWUP_ID`). 처리할 때마다 새로 채번합니다.
@@ -348,7 +368,9 @@ GEMS_RESTORE             4번 IF: EMS To Bin 원복 요청                     S
 | `selectStockMappedByProcessId` | ERP 변환 데이터 조회 (승인 재시도용) |
 | `insertStockProcess` | 상태 이력 등록. `selectKey`로 LOG_ID 채번 |
 | `updateStockProcess` | 상태 이력 결과 갱신 |
-| `selectPriorState` | 처리유형별 중복·처리중·재처리 판단용 이전 이력 요약 |
+| `selectPriorState` | 처리유형별 중복·처리중·재처리 판단용 이전 이력 요약 (CONFIRMED_CNT 포함) |
+| `countStepFailures` | IF 단계 실패 횟수 (재시도 횟수 판단) |
+| `selectRetryTarget` | 재시도 대상(최근 실패한 ERP_TRANSFER / GEMS_REJECT 이력) 조회 |
 | `selectFieldMapList` / `selectMessage` | 필드 매핑, 메시지 마스터 조회 |
 | `selectCodeMapByLocation` / `selectCodeMapBySiteid` | 코드 매핑 조회 (From 창고 코드 / To 사업장 코드 각각) |
 
@@ -402,6 +424,32 @@ EMS 1번 IF가 연동되기 전에는 `STOCK_NEW_FCT_EMS` 테이블을 EMS 응�
 - 다시 테스트하려면 스크립트 하단의 초기화 DELETE 문으로 `TEST-%` 건의 처리 결과를 지웁니다. 지우지 않으면 이전 이력 때문에 중복·보류·승인 재시도로 분기됩니다.
 - 임시 코드는 모두 `[TEMP]` 주석으로 표시했습니다. EMS 연동이 끝나면 테이블, SQL(`selectTestEmsRequestList`), Repository 메서드, Service 분기, properties 설정을 삭제합니다.
 
+### 7.2 [임시] 5번 IF 연동 전 후속처리 테스트
+
+EMS 5번 IF가 연동되기 전에는 `STOCK_FU_FCT_EMS` 테이블을 후속처리 대상 응답 대신 사용합니다.
+
+1. `db/TEST_STOCK_FU_FCT_EMS.sql`을 실행합니다. 이 스크립트는 다음을 합니다.
+   - 5번 IF 응답 필드와 같은 컬럼으로 `STOCK_FU_FCT_EMS`를 만듭니다(PK 없음, 조회 순서용 `SORT_SEQ` 추가).
+   - 원이체 성공 이력을 직접 넣습니다(`TEST-FU-001`~`003`의 `STOCK_NEW_FCT`, `STOCK_MAPPED_FCT`, `STOCK_PROCESS_FCT` ERP_TRANSFER SUCCESS). ERP 연동 없이 원이체 확인 단계를 통과시키기 위해서입니다.
+   - 테스트 케이스 6행을 넣습니다.
+2. `transfer-if.properties`에 `transfer.test.followup-source=DB`를 설정합니다. 값이 없거나 `IF`이면 원래대로 5번 IF를 호출합니다.
+3. `POST /bp/pur/transfer/follow-up/run`으로 실행하거나 스케줄(1분 주기)을 기다린 뒤 `STOCK_PROCESS_FCT`에서 결과를 확인합니다. `GET /bp/pur/transfer/follow-up`도 같은 테이블을 조회합니다.
+
+| 테스트 건 | 조건 | 기대 결과 |
+|---|---|---|
+| TEST-FU-001 | YE_DELIVERYQTY = 0, 원이체 50 | ZERO_DELIVERY, 역이체 50 (From/To 반대) → To Bin 원복 |
+| TEST-FU-002 | YE_RTNQTY = 10, 원이체 30 | RETURN, 역이체 10 → To Bin 원복 |
+| TEST-FU-003 | YE_RTNQTY = 25 > 원이체 20 | ERP_MAPPING 실패 → 반려 |
+| TEST-FU-004 | 원이체 없음 | ORIGINAL_TRANSFER_CHECK 실패 → 반려 |
+| TEST-FU-005 | YE_DELIVERYQTY 없음, YE_RTNQTY = 0 | 처리 대상 아님 (SKIP) |
+| TEST-FU-002 (2번째 행) | 같은 목록 안의 중복 | 중복 (DUPLICATE) |
+
+- 5번 IF만 테이블로 대체합니다. 6번 IF(ERP 역이체)와 3·4번 IF(반려, To Bin 원복)는 실제 URL로 호출하므로, 연결할 수 없으면 해당 단계가 `ERROR`로 기록되고 다음 실행 때 재시도됩니다(`transfer.retry.max` 초과 시 `ERROR_CONFIRMED`).
+- 스케줄이 켜져 있으면 1분마다 같은 테이블을 다시 읽습니다. 이미 처리한 건은 이력 때문에 종료·보류·재시도로 분기되므로 중복 처리되지는 않지만, 한 번만 돌려 보려면 스케줄을 끄고 수동 실행합니다.
+- 다시 테스트하려면 스크립트 하단의 초기화 DELETE 문으로 `TEST-FU-%` 건을 지우고 2번 시드부터 다시 실행합니다.
+- 7.1 신규이체 테스트로 ERP 이체에 성공한 건(예: `TEST-001`)은 시드 없이 `STOCK_FU_FCT_EMS`에 행만 추가하면 후속처리할 수 있습니다.
+- EMS 연동이 끝나면 테이블, SQL(`selectTestFollowUpList`), Repository 메서드, `TransferFollowUpService.getFollowUpTargets()`의 분기, properties 설정을 삭제합니다.
+
 ---
 
 ## 8. 확인이 필요한 가정 사항
@@ -430,5 +478,4 @@ EMS 1번 IF가 연동되기 전에는 `STOCK_NEW_FCT_EMS` 테이블을 EMS 응�
 
 ## 9. 미구현 범위
 
-- **후속처리 테스트 모드**: 신규이체처럼 5번 IF 대신 테이블을 읽는 테스트 모드는 없습니다.
 - **컴파일 검증**: Spring, MyBatis 라이브러리가 없어 최소 스텁으로만 컴파일을 확인했습니다. 실제 프로젝트 빌드와 DB 실행은 확인하지 않았습니다.

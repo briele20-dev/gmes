@@ -11,6 +11,7 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import static pur.transfer.TransferConst.*;
@@ -26,9 +27,10 @@ import static pur.transfer.TransferUtils.*;
  *                    반품     : YE_RTNQTY > 0     -> RETURN
  *                    둘 다 아니면 처리 대상 아님 (SKIP)
  *   (처리대상 확인)  같은 PARTREQ_OID + 처리유형의 이력
- *      - To Bin 원복 완료 or 반려 이력          : 중복 -> 대상 아님 (반려하지 않음)
- *      - ERP 역이체 / To Bin 원복 처리중·결과미확인 : 처리중 -> 보류
+ *      - ERROR_CONFIRMED 이력 / To Bin 원복 완료 / 반려 이력 : 종료 건 -> 대상 아님 (반려하지 않음)
+ *      - ERP 역이체 / To Bin 원복이 IN_PROGRESS 로 남음 : 처리중 -> 보류
  *      - ERP 역이체 성공, To Bin 원복 미완료     : GEMS_RESTORE 만 재시도
+ *      - ERP 역이체 / EMS 반려가 ERROR, UNKNOWN  : 같은 PROCESS_ID 로 그 단계만 재시도 (최대 2회)
  *      - 그 외                                  : 신규 처리
  *   INTAKE                   STOCK_FU_FCT 적재 + STOCK_MAPPED_FCT 헤더 생성
  *   ORIGINAL_TRANSFER_CHECK  원이체(NEW_TRANSFER, ERP 이체 성공) 조회. 없으면 GEMS_REJECT
@@ -54,18 +56,37 @@ public class TransferFollowUpService {
     @Autowired
     private TransferStepSupport step;
 
+    /* [TEMP] 후속처리 대상 조회 경로 : IF(기본, 5번 IF 호출) / DB(STOCK_FU_FCT_EMS 조회) */
+    private static final String FOLLOWUP_SOURCE_DB = "DB";
+    @Value("${transfer.test.followup-source:IF}")
+    private String followUpSource;
+
+    /**
+     * 후속처리 대상 조회 (컨트롤러의 대상 조회 엔드포인트도 사용).
+     * [TEMP] 5번 IF 연동 전에는 transfer.test.followup-source=DB 로 두고
+     *        STOCK_FU_FCT_EMS 테이블을 EMS 응답 대신 사용한다.
+     *        EMS 연동 완료 후 분기와 followUpSource 필드를 지우고 ifClient 호출만 남긴다.
+     */
+    public List<Map<String, Object>> getFollowUpTargets() {
+        if (FOLLOWUP_SOURCE_DB.equalsIgnoreCase(followUpSource)) {
+            LOG.warn("[FOLLOW-UP][TEST] 5번 IF 대신 STOCK_FU_FCT_EMS 테이블에서 후속처리 대상 조회");
+            return repository.selectTestFollowUpList();
+        }
+        return ifClient.getFollowUpTargets();
+    }
+
     /* =====================================================================
      * 메인 프로세스
      * ===================================================================== */
     public Map<String, Object> runFollowUpProcess() {
         Map<String, Object> summary = new LinkedHashMap<String, Object>();
         for (String k : new String[] {"TOTAL", OUT_RESTORED, OUT_RESUME, OUT_REJECT,
-                OUT_DUPLICATE, OUT_HOLD, OUT_SKIP, OUT_ERROR, OUT_UNKNOWN}) {
+                OUT_DUPLICATE, OUT_HOLD, OUT_SKIP, OUT_ERROR, OUT_UNKNOWN, OUT_CONFIRMED}) {
             summary.put(k, 0);
         }
 
         // [IF-5] 후속처리 대상 조회
-        List<Map<String, Object>> list = ifClient.getFollowUpTargets();
+        List<Map<String, Object>> list = getFollowUpTargets();
         if (list == null || list.isEmpty()) {
             LOG.debug("[FOLLOW-UP] 후속처리 대상 없음");
             summary.put("RESULT", "NO_DATA");
@@ -113,18 +134,28 @@ public class TransferFollowUpService {
         int restoreDoneCnt    = toInt(prior.get("RESTORE_DONE_CNT"));
         int restorePendingCnt = toInt(prior.get("RESTORE_PENDING_CNT"));
         int rejectCnt         = toInt(prior.get("REJECT_CNT"));
+        int confirmedCnt      = toInt(prior.get("CONFIRMED_CNT"));
 
+        if (confirmedCnt > 0) {
+            LOG.info("[FOLLOW-UP] 최종 오류 확정(ERROR_CONFIRMED) 건 -> 건너뜀 PARTREQ_OID={}, 유형={}", oid, processType);
+            return OUT_SKIP;
+        }
         if (restoreDoneCnt > 0 || rejectCnt > 0) {
             LOG.info("[FOLLOW-UP] 이미 처리된 건 (원복 완료 또는 반려) PARTREQ_OID={}, 유형={}", oid, processType);
             return OUT_DUPLICATE;
         }
         if (erpPendingCnt > 0 || restorePendingCnt > 0) {
-            LOG.warn("[FOLLOW-UP] 역이체/원복 처리중·결과미확인 이력 존재 -> 보류 (수동확인 필요) PARTREQ_OID={}, 유형={}",
+            LOG.warn("[FOLLOW-UP] 역이체/원복 처리중 이력 존재 -> 보류 (수동확인 필요) PARTREQ_OID={}, 유형={}",
                     oid, processType);
             return OUT_HOLD;
         }
         if (erpDoneProcessId != null) {
             return resumeRestore(oid, processType, erpDoneProcessId);
+        }
+        // 직전 ERP 역이체 / EMS 반려가 ERROR, UNKNOWN(타임아웃) -> 같은 PROCESS_ID 로 그 단계만 재시도
+        Map<String, Object> retry = repository.selectRetryTarget(oid, processType);
+        if (retry != null) {
+            return retryStep(oid, processType, retry);
         }
         return processNew(item, oid, processType);
     }
@@ -211,6 +242,41 @@ public class TransferFollowUpService {
 
         /* ---------- GEMS_RESTORE : [IF-4] EMS To Bin 원복 ---------- */
         return restore(ctx, oid, toDecimal(reverse.get(PI_MENGE)), OUT_RESTORED);
+    }
+
+    /**
+     * 실패(ERROR / UNKNOWN)했던 ERP_TRANSFER(역이체), GEMS_REJECT 재시도 (다음 배치 때 1회씩).
+     * 실패 횟수가 최대 재시도 횟수를 넘으면 TransferStepSupport.runExternalStep 에서 ERROR_CONFIRMED 로 확정한다.
+     */
+    private String retryStep(String oid, String processType, Map<String, Object> retry) {
+        String processId = str(retry.get(PROCESS_ID));
+        String stepCd    = str(retry.get(STEP_CD));
+        Map<String, Object> ctx = step.newContext(oid, processId, processType, str(retry.get(FOLLOWUP_ID)));
+        LOG.info("[FOLLOW-UP] {} 재시도 PARTREQ_OID={}, PROCESS_ID={}", stepCd, oid, processId);
+
+        if (STEP_GEMS_REJECT.equals(stepCd)) {
+            String out = step.reject(ctx, str(retry.get(GEMS_REQ_REASON)));
+            return OUT_REJECT.equals(out) ? OUT_RESUME : out;
+        }
+
+        // ERP_TRANSFER : 저장해 둔 역이체 변환 데이터(STOCK_MAPPED_FCT)로 다시 요청
+        Map<String, Object> mapped = repository.selectMappedByProcessId(processId);
+        if (mapped == null) {
+            LOG.error("[FOLLOW-UP] 역이체 재시도 불가 - 변환 데이터 없음 PROCESS_ID={}", processId);
+            step.insertLog(ctx, STEP_ERP_TRANSFER, STATUS_ERROR_CONFIRMED, null, "STOCK_MAPPED_FCT 데이터 없음", null);
+            return OUT_CONFIRMED;
+        }
+        final Map<String, Object> erpRequest = TransferAgentService.toErpRequest(mapped);
+        Map<String, Object> erpResult = step.runExternalStep(ctx, STEP_ERP_TRANSFER, null,
+                new TransferStepSupport.IfCall() {
+                    public Map<String, Object> call() {
+                        return ifClient.sendTransferToErp(erpRequest);
+                    }
+                });
+        if (!STATUS_SUCCESS.equals(erpResult.get(STATUS_CD))) {
+            return step.rejectOnStepFailure(ctx, erpResult, MSG_CD_REVERSE_FAIL, DEFAULT_MSG_REVERSE_FAIL);
+        }
+        return restore(ctx, oid, toDecimal(mapped.get(PI_MENGE)), OUT_RESUME);
     }
 
     /** ERP 역이체는 끝났는데 To Bin 원복이 실패했던 건 : 같은 PROCESS_ID 로 원복만 재시도 */

@@ -295,19 +295,52 @@
     <select id="selectPriorState" parameterType="map" resultType="map">
         SELECT MAX(CASE WHEN STEP_CD = 'ERP_TRANSFER'  AND STATUS_CD = 'SUCCESS'
                         THEN PROCESS_ID END)                                        AS ERP_DONE_PROCESS_ID
-             , NVL(SUM(CASE WHEN STEP_CD = 'ERP_TRANSFER' AND STATUS_CD IN ('IN_PROGRESS', 'UNKNOWN')
+             , NVL(SUM(CASE WHEN STEP_CD = 'ERP_TRANSFER' AND STATUS_CD = 'IN_PROGRESS'
                             THEN 1 ELSE 0 END), 0)                                  AS ERP_PENDING_CNT
              , NVL(SUM(CASE WHEN STEP_CD = 'GEMS_APPROVAL' AND STATUS_CD = 'SUCCESS'
                             THEN 1 ELSE 0 END), 0)                                  AS APPROVAL_DONE_CNT
              , NVL(SUM(CASE WHEN STEP_CD = 'GEMS_RESTORE' AND STATUS_CD = 'SUCCESS'
                             THEN 1 ELSE 0 END), 0)                                  AS RESTORE_DONE_CNT
-             , NVL(SUM(CASE WHEN STEP_CD = 'GEMS_RESTORE' AND STATUS_CD IN ('IN_PROGRESS', 'UNKNOWN')
+             , NVL(SUM(CASE WHEN STEP_CD = 'GEMS_RESTORE' AND STATUS_CD = 'IN_PROGRESS'
                             THEN 1 ELSE 0 END), 0)                                  AS RESTORE_PENDING_CNT
-             , NVL(SUM(CASE WHEN STEP_CD = 'GEMS_REJECT' AND STATUS_CD &lt;&gt; 'ERROR'
+             , NVL(SUM(CASE WHEN STEP_CD = 'GEMS_REJECT' AND STATUS_CD NOT IN ('ERROR', 'UNKNOWN', 'ERROR_CONFIRMED')
                             THEN 1 ELSE 0 END), 0)                                  AS REJECT_CNT
+             , NVL(SUM(CASE WHEN STATUS_CD = 'ERROR_CONFIRMED'
+                            THEN 1 ELSE 0 END), 0)                                  AS CONFIRMED_CNT
           FROM STOCK_PROCESS_FCT
          WHERE PARTREQ_OID     = #{PARTREQ_OID}
            AND PROCESS_TYPE_CD = #{PROCESS_TYPE_CD}
+    </select>
+
+    <!--
+        IF 단계 실패 횟수 : ERROR / UNKNOWN / ERROR_CONFIRMED 이력 건수 (재시도 횟수 판단용)
+    -->
+    <select id="countStepFailures" parameterType="map" resultType="int">
+        SELECT COUNT(*)
+          FROM STOCK_PROCESS_FCT
+         WHERE PARTREQ_OID     = #{PARTREQ_OID}
+           AND PROCESS_TYPE_CD = #{PROCESS_TYPE_CD}
+           AND STEP_CD         = #{STEP_CD}
+           AND STATUS_CD IN ('ERROR', 'UNKNOWN', 'ERROR_CONFIRMED')
+    </select>
+
+    <!--
+        재시도 대상 : 가장 최근에 실패(ERROR / UNKNOWN)한 ERP_TRANSFER 또는 GEMS_REJECT 이력 1건
+    -->
+    <select id="selectRetryTarget" parameterType="map" resultType="map">
+        SELECT *
+          FROM (SELECT LOG_ID
+                     , PROCESS_ID
+                     , FOLLOWUP_ID
+                     , STEP_CD
+                     , GEMS_REQ_REASON
+                  FROM STOCK_PROCESS_FCT
+                 WHERE PARTREQ_OID     = #{PARTREQ_OID}
+                   AND PROCESS_TYPE_CD = #{PROCESS_TYPE_CD}
+                   AND STEP_CD IN ('ERP_TRANSFER', 'GEMS_REJECT')
+                   AND STATUS_CD IN ('ERROR', 'UNKNOWN')
+                 ORDER BY LOG_ID DESC)
+         WHERE ROWNUM = 1
     </select>
 
     <!--
@@ -373,6 +406,25 @@
              , TRANS_DT
           FROM STOCK_NEW_FCT_EMS
          ORDER BY TRANS_REQ_DT, PARTREQ_OID
+    </select>
+
+    <!-- ================================================================
+         [TEMP] 5번 IF 연동 전 테스트용 : EMS 후속처리 대상 대신 STOCK_FU_FCT_EMS 조회
+         EMS 연동 완료 후 삭제
+         ================================================================ -->
+    <select id="selectTestFollowUpList" resultType="map">
+        SELECT PARTREQ_OID
+             , DELIVERYYN
+             , YE_REQQTY
+             , YE_DELIVERYQTY
+             , YE_RTNQTY
+             , TRANS_COMP_DT
+             , YE_DELIVERY_DT
+             , YE_RTNREJDESC
+             , YE_RTNDESCRIPTION
+             , EXCESSIVE_ASK_REASON
+          FROM STOCK_FU_FCT_EMS
+         ORDER BY SORT_SEQ, PARTREQ_OID
     </select>
 
     <!-- ================================================================

@@ -23,9 +23,6 @@ public class TransferAgentController {
     @Autowired
     private TransferFollowUpService followUpService;
 
-    @Autowired
-    private TransferIfClient ifClient;
-
     /** 신규이체 : 1번 IF 조회 ~ 2/3/6번 IF 처리 1회 실행 */
     @RequestMapping(value = "/run", method = RequestMethod.POST)
     @ResponseBody
@@ -40,10 +37,10 @@ public class TransferAgentController {
         return followUpService.runFollowUpProcess();
     }
 
-    /** 5번 IF 후속처리 대상 조회만 (처리하지 않음) */
+    /** 5번 IF 후속처리 대상 조회만 (처리하지 않음). [TEMP] followup-source=DB 면 STOCK_FU_FCT_EMS 조회 */
     @RequestMapping(value = "/follow-up", method = {RequestMethod.GET, RequestMethod.POST})
     @ResponseBody
     public List<Map<String, Object>> followUpTargets() {
-        return ifClient.getFollowUpTargets();
+        return followUpService.getFollowUpTargets();
     }
 }
