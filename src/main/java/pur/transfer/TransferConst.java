@@ -65,6 +65,7 @@ public final class TransferConst {
     public static final String YE_DELIVERY_DT      = "YE_DELIVERY_DT";      // 택배완료시간
     public static final String YE_RTNREJDESC       = "YE_RTNREJDESC";       // 변동사유
     public static final String YE_RTNDESCRIPTION   = "YE_RTNDESCRIPTION";   // 반납사유
+    public static final String EXCESSIVE_ASK_REASON = "EXCESSIVE_ASK_REASON"; // 상세사유
 
     /** STOCK_FU_FCT 의 Number 타입 컬럼 */
     public static final List<String> FU_NUMBER_FIELDS = Collections.unmodifiableList(Arrays.asList(
@@ -132,6 +133,17 @@ public final class TransferConst {
     public static final String STATUS_ERROR       = "ERROR";       // 기술오류
     public static final String STATUS_UNKNOWN     = "UNKNOWN";     // 결과 미확인
 
+    /* ----- 처리 결과 구분 (실행 요약 집계용) ----- */
+    public static final String OUT_FULL      = "FULL";      // 신규이체 완료 (전량)
+    public static final String OUT_RESUME    = "RESUME";    // 중단된 EMS 단계(승인/원복) 재시도 성공
+    public static final String OUT_RESTORED  = "RESTORED";  // 후속처리 역이체 + To Bin 원복 완료
+    public static final String OUT_REJECT    = "REJECT";
+    public static final String OUT_DUPLICATE = "DUPLICATE";
+    public static final String OUT_HOLD      = "HOLD";      // ERP 결과 미확인 이력 -> 보류
+    public static final String OUT_SKIP      = "SKIP";      // 처리 대상 아님
+    public static final String OUT_ERROR     = "ERROR";
+    public static final String OUT_UNKNOWN   = "UNKNOWN";
+
     /* =====================================================================
      * 4~6. 매핑 마스터
      * ===================================================================== */
@@ -157,10 +169,40 @@ public final class TransferConst {
     public static final String DEFAULT_MSG_INVALID_QTY = "요청수량 오류";
     public static final String DEFAULT_MSG_SHORT_STOCK = "가용재고 부족 (부분이체 불가)";
 
+    /* 외부 IF 실패 반려 : 응답 메시지가 없을 때 쓰는 문구 (IF-03) */
+    public static final String MSG_CD_ERP_FAIL            = "ERP_FAIL";
+    public static final String MSG_CD_REVERSE_FAIL        = "REVERSE_FAIL";
+    /* 후속처리 반려 (IF-05) */
+    public static final String MSG_CD_ORIGINAL_NOT_FOUND  = "ORIGINAL_NOT_FOUND";
+    public static final String MSG_CD_MAPPING_FAIL        = "MAPPING_FAIL";
+
+    public static final String DEFAULT_MSG_ERP_FAIL           = "ERP 재고 이체 실패";
+    public static final String DEFAULT_MSG_REVERSE_FAIL       = "ERP 재고 역이체 실패";
+    public static final String DEFAULT_MSG_ORIGINAL_NOT_FOUND = "원이체 내역 없음";
+    public static final String DEFAULT_MSG_MAPPING_FAIL       = "역이체 변환 실패";
+
     /* =====================================================================
      * 외부 IF 요청/응답 키
      * ===================================================================== */
-    public static final String REJECT_REASON = "REJECT_REASON"; // 3번 IF 요청 : 반려사유
+
+    /**
+     * IF-02 To Bin 변경 및 이체승인 / IF-04 To Bin 원복 요청 필드.
+     * PARTREQ_OID, TRANS_QTY(이동수량), TO_BIN(변경한 To Bin), TO_BASKET, TRANS_COST(이체단가),
+     * TO_SITEID(이체사업장), LOCATION(창고), TRANS_REQBY_NM(이체요청자)
+     */
+    public static final List<String> BIN_REQUEST_FIELDS = Collections.unmodifiableList(Arrays.asList(
+            PARTREQ_OID, TRANS_QTY, TO_BIN, TO_BASKET, TRANS_COST, TO_SITEID, LOCATION, TRANS_REQBY_NM));
+
+    /**
+     * IF-02 : ERP 재고 이체 완료 후 To Bin 의 세 번째 자리 값을 바꿔서 요청한다.
+     * 예) TB-01-1-55 -> TB-01-8-55 ('-' 로 나눈 세 번째 값)
+     */
+    public static final String BIN_DELIMITER             = "-";
+    public static final int    APPROVAL_BIN_SEGMENT_IDX  = 2;    // 0 부터 셈 -> 세 번째 자리
+    public static final String APPROVAL_BIN_SEGMENT_VALUE = "8";
+
+    /* runExternalStep 결과 Map 의 내부 키 (테이블 컬럼 아님) */
+    public static final String STEP_RESPONDED = "_RESPONDED"; // 상대 시스템이 응답했는지 (true/false)
 
     /**
      * 외부 응답의 RESULT_CD 가 이 값 중 하나이면 성공.

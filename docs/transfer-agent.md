@@ -18,7 +18,11 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | `src/main/java/.../transfer/TransferConst.java` | 테이블 컬럼명(Map 키), 처리유형·단계·상태 코드값 |
 | `src/main/java/.../transfer/TransferIfClient.java` | EMS(1~5번 IF), ERP(6번 IF) 호출 클라이언트 |
 | `src/main/java/.../transfer/TransferRepository.java` | DB 접근 (MyBatis `SqlSession`) |
-| `src/main/java/.../transfer/TransferAgentService.java` | 메인 프로세스 `runTransferProcess()` |
+| `src/main/java/.../transfer/TransferAgentService.java` | 신규이체 프로세스 `runTransferProcess()` |
+| `src/main/java/.../transfer/TransferFollowUpService.java` | 후속처리(반품, 택배 0건) 프로세스 `runFollowUpProcess()` |
+| `src/main/java/.../transfer/TransferStepSupport.java` | 두 프로세스 공통: 외부 IF 단계 실행, 상태 이력, 반려 규칙, To Bin 요청 구성 |
+| `src/main/java/.../transfer/TransferUtils.java` | Map 값 변환 유틸 |
+| `src/main/java/.../transfer/TransferAgentScheduler.java` | 후속처리 1분 주기 실행 |
 | `src/main/java/.../transfer/TransferAgentController.java` | 수동 실행용 REST 엔드포인트 |
 | `src/main/resources/sqlmap/bp/pur/transfer/transfer-agent.xml` | MyBatis SQL 매퍼 |
 | `src/main/resources/db/STOCK_TRANSFER_DDL.sql` | 테이블 7개, 시퀀스 3개, PK/FK, 기준 데이터 예시 |
@@ -28,14 +32,26 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 
 ## 2. 인터페이스(IF) 목록
 
-| 번호 | IF | 방향 | 메서드 | 보내는 값 |
-|---|---|---|---|---|
-| 1 | 재고 이체 청구목록 조회 | Agent → EMS | `getTransferRequestList()` | 없음 |
-| 2 | To Bin 변경 및 이체승인 | Agent → EMS | `approveTransfer()` | PARTREQ_OID, TO_BIN |
-| 3 | 이체 반려 요청 | Agent → EMS | `rejectTransfer()` | PARTREQ_OID, REJECT_REASON |
-| 4 | To Bin 원복 요청 | Agent → EMS | `restoreToBin()` | PARTREQ_OID |
-| 5 | 후속처리(반품, 택배 0건) 대상 조회 | Agent → EMS | `getFollowUpTargets()` | 조회 조건 Map |
-| 6 | 이체요청 정보 전달 | Agent → ERP | `sendTransferToErp()` | PI_* 필드 Map |
+| 번호 | IF | 방향 | 호출 시점 | 메서드 | 보내는 값 |
+|---|---|---|---|---|---|
+| 1 | 재고 이체 청구목록 조회 | Agent → EMS | 수동 실행 | `getTransferRequestList()` | 없음 |
+| 2 | To Bin 변경 및 이체승인 | Agent → EMS | ERP 재고 이체 성공 후 | `approveTransfer()` | Bin 요청 필드 (아래) |
+| 3 | 이체 반려 요청 | Agent → EMS | 반려 발생 시 | `rejectTransfer()` | PARTREQ_OID, TRANS_REJT_REASON(반려사유) |
+| 4 | To Bin 원복 요청 | Agent → EMS | ERP 재고 역이체 성공 후 | `restoreToBin()` | Bin 요청 필드 (아래) |
+| 5 | 후속처리(반품, 택배 0건) 대상 조회 | Agent → EMS | 1분 주기 | `getFollowUpTargets()` | 없음 |
+| 6 | 이체요청 정보 전달 (이체 / 역이체) | Agent → ERP | 가용재고 확인 후 / 원이체 역변환 후 | `sendTransferToErp()` | PARTREQ_OID, PI_* 필드 |
+
+**2·4번 IF Bin 요청 필드** (`BIN_REQUEST_FIELDS`)
+
+| 필드 | 의미 | 2번 IF (이체승인) | 4번 IF (원복) |
+|---|---|---|---|
+| PARTREQ_OID | 내부 식별키 | 청구 건 | 원이체 건 |
+| TRANS_QTY | 이동수량 | ERP에 보낸 이체수량 | 역이체 수량 |
+| TO_BIN | 변경한 To Bin | 세 번째 자리를 8로 바꾼 값 | 세 번째 자리를 8로 바꾼 값 (현재 위치) |
+| TO_BASKET, TRANS_COST, TO_SITEID, LOCATION, TRANS_REQBY_NM | To Basket, 이체단가, 이체사업장, 창고, 이체요청자 | `STOCK_NEW_FCT` 값 | 원이체 `STOCK_NEW_FCT` 값 |
+
+- To Bin 변경 규칙: `-`로 나눈 세 번째 자리 값을 `8`로 바꿉니다. 예) `TB-01-1-55` → `TB-01-8-55`. 세 번째 자리가 없으면 그 단계는 ERROR입니다.
+- 응답의 처리 성공 여부는 `RESULT_CD`, 오류 메시지는 `RESULT_MSG`로 받는다고 가정했습니다.
 
 - `RestTemplate`으로 JSON을 주고받습니다. 연결 타임아웃은 5초, 응답 타임아웃은 30초입니다.
 - 1번과 5번 IF 응답은 배열(`[...]`)로 오든 `{"list"|"data"|"result": [...]}` 형태로 오든 모두 List로 바꿉니다.
@@ -164,8 +180,9 @@ STOCK_MAPPING   가용재고 = 총재고 - 라인재고
 ERP_MAPPING     필드 매핑 + 코드 매핑 → STOCK_MAPPED_FCT 의 PI_* 갱신   SUCCESS / ERROR
   ↓
 ERP_TRANSFER    6번 IF: ERP 이체정보 전달                   SUCCESS / ERROR / UNKNOWN
+                ERP가 실패로 응답 → GEMS_REJECT (반려사유 = 응답 메시지, 없으면 ERP_FAIL 문구)
   ↓
-GEMS_APPROVAL   2번 IF: EMS To Bin 변경 및 이체승인          SUCCESS / ERROR / UNKNOWN
+GEMS_APPROVAL   2번 IF: EMS To Bin 변경(세 번째 자리 8) 및 이체승인   SUCCESS / ERROR / UNKNOWN
 ```
 
 - INTAKE에서 `STOCK_NEW_FCT` 적재나 헤더 생성이 실패하면 `recordIntakeError`가 `INTAKE / ERROR` 이력을 남깁니다. 오류 내용은 `RESULT_MSG`에 들어갑니다.
@@ -173,12 +190,13 @@ GEMS_APPROVAL   2번 IF: EMS To Bin 변경 및 이체승인          SUCCESS / E
   - 값 길이·형식 오류처럼 원본 데이터 때문에 실패한 경우는 키만으로 적재할 수 있어 이력이 남습니다. DB 장애처럼 이것마저 실패하면 로그(`INTAKE 실패 이력 기록 불가`)에만 남습니다.
   - INTAKE ERROR는 중복·보류 판단에 쓰이지 않으므로, 다음 실행 때 같은 건을 신규로 다시 처리합니다. 이때 `STOCK_NEW_FCT` 행은 전체 값으로 갱신됩니다.
 - STOCK_MAPPING 단계의 RESULT_MSG에는 총재고, 라인재고, 가용재고, 요청수량, 이체수량, 이체유형이 남습니다.
-- ERP_TRANSFER가 ERROR이면 다음 실행 때 새로 재처리하고, UNKNOWN이면 수동 확인 전까지 보류합니다.
-- GEMS_APPROVAL이 실패하면 ERP 이체는 이미 끝난 상태이므로, 다음 실행 때 승인만 재시도합니다.
+- ERP_TRANSFER 실패 처리는 5.5의 반려 규칙을 따릅니다. ERP가 실패로 응답하면 반려하고, 연결 실패나 5xx면 다음 실행 때 재처리하고, UNKNOWN이면 수동 확인 전까지 보류합니다.
+- ERP_MAPPING 실패(코드 매핑 없음 등)는 마스터 데이터 문제일 가능성이 높아 반려하지 않고 ERROR로 남깁니다. 마스터를 보완하면 다음 실행 때 재처리됩니다.
+- GEMS_APPROVAL이 실패하면 ERP 이체는 이미 끝난 상태이므로 반려하지 않고, 다음 실행 때 승인만 재시도합니다.
 
 ### 5.4 ERP 변환 (`buildErpMapped`)
 
-1. **필드 매핑 (1:1)**: `STOCK_FIELD_MAP_MST`의 행마다 `ERP 필드 = 원천값[EMS 필드]`로 채웁니다. 현재 기준 데이터는 `PI_MATNR` ← `ITEMNUM`(자재코드), `PI_MENGE` ← `TRANS_QTY`(요청수량) 두 건입니다. 원천값에는 원본 필드 외에 Agent가 계산한 `TRANSFER_QTY`, `AVAIL_STOCK_QTY`, `TRANSFER_TYPE`도 들어 있습니다.
+1. **필드 매핑 (1:1)**: `STOCK_FIELD_MAP_MST`의 행마다 `ERP 필드 = 원천값[EMS 필드]`로 채웁니다. 현재 기준 데이터는 `PI_MATNR` ← `ITEMNUM`(자재코드), `PI_MENGE` ← `TRANS_QTY`(요청수량) 두 건입니다. 원천값에는 원본 필드 외에 Agent가 계산한 `AVAIL_STOCK_QTY`(가용재고)도 들어 있습니다.
 2. **코드 매핑**: 1:1 매핑이 아닌 4개 필드는 `STOCK_CODE_MAP_MST`로 채웁니다. 창고와 사업장을 각각 따로 조회합니다.
 
    | ERP 필드 | 조회 키 | 가져오는 값 |
@@ -189,7 +207,7 @@ GEMS_APPROVAL   2번 IF: EMS To Bin 변경 및 이체승인          SUCCESS / E
    | `PI_TLGO` | `TO_SITEID`(To 사업장 코드) = `GEMS_TO_SITEID` (같은 행) | `ERP_SL` |
 
    조회 결과(중복 제거)가 정확히 1건이 아니면 ERP_MAPPING ERROR입니다. 키 값이 비었거나, 매핑이 없거나, 같은 코드에 ERP 값이 둘 이상이면 모두 해당합니다. 코드 매핑은 필드 매핑 뒤에 하므로 같은 필드가 `STOCK_FIELD_MAP_MST`에 있어도 코드 매핑 값이 우선합니다.
-3. **이체수량**: `PI_MENGE`는 항상 확정 이체수량으로 덮어씁니다.
+3. **이체수량**: 부분이체가 없으므로 `PI_MENGE`는 필드 매핑대로 요청수량(`TRANS_QTY`)입니다.
 4. **기본값**: `PI_BWTAR`, `PI_EKGRP`, `PI_EKORG`, `PI_ZZPURCHASER_ID`가 비어 있으면 properties 기본값을 씁니다.
 5. **필수값 확인**: `PI_FWER`, `PI_FLGO`, `PI_TWER`, `PI_TLGO`, `PI_MATNR`, `PI_MENGE` 중 하나라도 비어 있으면 ERROR입니다.
 
@@ -197,21 +215,32 @@ ERP에는 `ERP_REQUEST_FIELDS`에 정의한 `PARTREQ_OID`와 PI_* 필드 10개�
 
 ### 5.5 외부 IF 단계 실행과 상태 이력 (`runExternalStep`)
 
-외부 IF를 호출하는 단계(ERP_TRANSFER, GEMS_APPROVAL, GEMS_REJECT)는 같은 방식으로 기록합니다.
+외부 IF를 호출하는 단계(ERP_TRANSFER, GEMS_APPROVAL, GEMS_RESTORE, GEMS_REJECT)는 `TransferStepSupport.runExternalStep`으로 같은 방식으로 기록합니다.
 
 1. 호출 전에 `IN_PROGRESS` 이력을 등록합니다.
 2. IF를 호출합니다.
 3. 결과에 따라 같은 LOG_ID 행의 상태를 갱신합니다.
 
-| 결과 | 상태 |
-|---|---|
-| HTTP 2xx, RESULT_CD가 성공 코드(S, SUCCESS, 0000, 200)이거나 없음 | SUCCESS |
-| RESULT_CD가 실패 코드, HTTP 4xx/5xx, 연결 실패 | ERROR |
-| 요청 후 응답 대기 중 타임아웃 (상대 시스템 처리 여부를 모름) | UNKNOWN |
+| 결과 | 상태 | 반려 대상 |
+|---|---|---|
+| HTTP 2xx, RESULT_CD가 성공 코드(S, SUCCESS, 0000, 200)이거나 없음 | SUCCESS | - |
+| HTTP 2xx + 실패 RESULT_CD, HTTP 4xx (상대가 실패로 응답) | ERROR | 예 |
+| HTTP 5xx, 연결 실패 (상대 장애) | ERROR | 아니요 (다음 실행 때 재처리) |
+| 요청 후 응답 대기 중 타임아웃 (상대 처리 여부를 모름) | UNKNOWN | 아니요 (수동 확인 전까지 보류) |
 
 - 응답의 `RESULT_CD`, `RESULT_MSG`를 이력에 저장합니다.
 - 반려 단계에서는 EMS로 보낸 반려사유를 `GEMS_REQ_REASON`에 저장합니다.
-- 상태 갱신 자체가 실패하면 `IN_PROGRESS`가 남습니다. ERP_TRANSFER라면 다음 실행 때 보류 대상이 되므로 이중 이체를 막을 수 있습니다.
+- 상태 갱신 자체가 실패하면 `IN_PROGRESS`가 남습니다. ERP_TRANSFER, GEMS_RESTORE라면 다음 실행 때 보류 대상이 되므로 이중 처리를 막을 수 있습니다.
+
+**외부 IF 실패 시 반려 규칙 (IF-03, `rejectOnStepFailure`)**
+
+ERP 이체(신규이체)와 ERP 역이체(후속처리)가 위 표의 "반려 대상"으로 실패하면 다음 순서로 반려합니다.
+
+1. 반려사유를 정합니다. 응답 메시지(`RESULT_MSG`)가 있으면 그 메시지를 쓰고, 없으면 `STOCK_MSG_MAP_MST` 문구(ERP_FAIL / REVERSE_FAIL)를 씁니다.
+2. 실패한 단계의 `STOCK_PROCESS_FCT` 이력 행에 반려사유(`GEMS_REQ_REASON`)를 갱신합니다.
+3. 3번 IF로 EMS 반려사유 필드(`TRANS_REJT_REASON`)에 반려사유를 담아 반려를 요청합니다(`GEMS_REJECT` 이력).
+
+가용재고 부족 등 처리 과정에서 생긴 반려도 같은 3번 IF로 반려사유 필드에 담아 보냅니다.
 
 ### 5.6 반려 메시지
 
@@ -223,6 +252,10 @@ ERP에는 `ERP_REQUEST_FIELDS`에 정의한 `PARTREQ_OID`와 PI_* 필드 10개�
 | NO_STOCK | 가용재고 없음 |
 | INVALID_QTY | 요청수량 오류 |
 | SHORT_STOCK | 가용재고 부족 (부분이체 불가) |
+| ERP_FAIL | ERP 재고 이체 실패 (응답 메시지가 없을 때) |
+| REVERSE_FAIL | ERP 재고 역이체 실패 (응답 메시지가 없을 때) |
+| ORIGINAL_NOT_FOUND | 원이체 내역 없음 (후속처리) |
+| MAPPING_FAIL | 역이체 변환 실패 (후속처리) |
 
 기반려 건은 EMS가 보낸 `TRANS_REJT_REASON`을 그대로 반려사유로 씁니다.
 
@@ -238,18 +271,84 @@ ERP에는 `ERP_REQUEST_FIELDS`에 정의한 `PARTREQ_OID`와 PI_* 필드 10개�
 
 ---
 
+## 5-2. 후속처리 프로세스 `runFollowUpProcess()` (IF-05)
+
+반품, 택배 0개 수량이 발생한 건을 EMS에서 조회해 ERP 역이체와 EMS To Bin 원복을 합니다. `TransferAgentScheduler`가 1분 주기로 실행합니다(이전 실행이 끝나고 1분 뒤).
+
+### 처리유형 판단
+
+| 처리유형 (PROCESS_TYPE_CD) | 조건 | 역이체 수량 |
+|---|---|---|
+| ZERO_DELIVERY (택배 0개) | `YE_DELIVERYQTY = 0` | 원이체 수량 전량 (`PI_MENGE`) |
+| RETURN (반품) | `YE_RTNQTY > 0` | `YE_RTNQTY` |
+| (대상 아님) | 둘 다 아님, 또는 `YE_DELIVERYQTY` 값 없음 | - (SKIP) |
+
+둘 다 해당하면 택배 0개(전량 역이체)를 우선합니다.
+
+### 처리대상 확인 (중복, 처리중)
+
+같은 PARTREQ_OID와 처리유형의 `STOCK_PROCESS_FCT` 이력으로 판단합니다(`selectPriorState`).
+
+| 이전 처리 이력 | 처리 | 결과 |
+|---|---|---|
+| 같은 응답 안에 같은 PARTREQ_OID + 처리유형 | 건너뜀 | SKIP |
+| To Bin 원복 성공, 또는 반려 이력 있음(기술오류 제외) | 중복. 대상 아님 (반려하지 않음) | DUPLICATE |
+| ERP 역이체 또는 To Bin 원복이 IN_PROGRESS / UNKNOWN | 처리중. 보류 (수동 확인) | HOLD |
+| ERP 역이체 성공, To Bin 원복 미완료 | 같은 PROCESS_ID로 `GEMS_RESTORE`만 재시도 | RESUME |
+| 그 외 | 새 FOLLOWUP_ID, PROCESS_ID로 처리 | RESTORED / REJECT 등 |
+
+### 처리 단계
+
+```
+INTAKE                   STOCK_FU_FCT 적재 + STOCK_MAPPED_FCT 헤더 생성      SUCCESS / ERROR
+  ↓
+ORIGINAL_TRANSFER_CHECK  원이체 = 같은 PARTREQ_OID 의 NEW_TRANSFER 중 ERP 이체 성공한 마지막 처리
+                         없으면 REJECTED → GEMS_REJECT (원이체 내역 없음)
+  ↓
+ERP_MAPPING              원이체 STOCK_MAPPED_FCT 값 기준으로 From/To 역변환 + 역이체 수량
+                         PI_FWER ↔ PI_TWER, PI_FLGO ↔ PI_TLGO, 나머지 PI_* 는 원이체 값 그대로
+                         수량 0 이하·원이체 수량 초과·필수값 누락 → REJECTED → GEMS_REJECT (역이체 변환 실패)
+  ↓
+ERP_TRANSFER             6번 IF: ERP 역이체 요청                          SUCCESS / ERROR / UNKNOWN
+                         ERP가 실패로 응답 → GEMS_REJECT (반려사유 = 응답 메시지, 없으면 REVERSE_FAIL 문구)
+  ↓
+GEMS_RESTORE             4번 IF: EMS To Bin 원복 요청                     SUCCESS / ERROR / UNKNOWN
+```
+
+- **역변환 기준**: 원이체 때 ERP에 실제로 보낸 값(`STOCK_MAPPED_FCT`)을 뒤집습니다. 마스터를 다시 조회하지 않으므로, 원이체 이후 코드 매핑이 바뀌어도 원이체와 정확히 반대로 움직입니다.
+- **원복 실패**: ERP 역이체가 이미 끝났으므로 반려하지 않습니다. 다음 실행 때 원복만 재시도합니다.
+- **원이체가 없는 건**: `STOCK_FU_FCT`가 `STOCK_NEW_FCT`를 FK로 참조하므로, `STOCK_NEW_FCT` 행이 없으면 키 컬럼만으로 만든 뒤 적재하고 반려 이력을 남깁니다.
+- **INTAKE 실패**: 신규이체와 같이 `recordIntakeError`가 키 컬럼만으로 부모 행(`STOCK_NEW_FCT`, `STOCK_FU_FCT`, `STOCK_MAPPED_FCT`)을 만들고 `INTAKE / ERROR` 이력을 남깁니다.
+- **FOLLOWUP_ID**: `FU` + `YYYYMMDD` + 10자리 순번(`SEQ_STOCK_FOLLOWUP_ID`). 처리할 때마다 새로 채번합니다.
+
+### 실행 요약
+
+| 키 | 의미 |
+|---|---|
+| RESTORED | 역이체 + To Bin 원복 완료 |
+| RESUME | To Bin 원복 재시도 성공 |
+| REJECT | 반려 완료 |
+| DUPLICATE | 이미 처리된 건 (대상 아님) |
+| HOLD / SKIP / ERROR / UNKNOWN | 신규이체와 같음 |
+
+---
+
 ## 6. SQL 매퍼 (`transfer-agent.xml`)
 
 | SQL ID | 설명 |
 |---|---|
 | `selectNextProcessId` | PROCESS_ID 채번 |
 | `mergeStockNew` | 신규 팩트 적재. 이미 있으면 최신 EMS 값으로 갱신 |
-| `mergeStockNewKeyOnly` | INTAKE 실패 시 키 컬럼만으로 부모 행 생성 (이미 있으면 변경 없음) |
+| `mergeStockNewKeyOnly` | 키 컬럼만으로 STOCK_NEW_FCT 부모 행 생성 (INTAKE 실패, 원이체 없는 후속처리 건) |
+| `selectStockNewByOid` | 원이체 STOCK_NEW_FCT 행 조회 (4번 IF 요청 구성) |
+| `selectNextFollowupId` / `insertStockFu` | FOLLOWUP_ID 채번 / 5번 IF 후속처리 대상 적재 |
+| `mergeStockFuKeyOnly` | 후속처리 INTAKE 실패 시 키 컬럼만으로 STOCK_FU_FCT 행 생성 |
+| `selectOriginalTransfer` | 후속처리 원이체(ERP 이체 성공한 마지막 신규이체)의 변환 데이터 조회 |
 | `insertStockMapped` / `updateStockMapped` | 처리 헤더 생성(INTAKE) / ERP 변환 데이터(PI_*) 갱신(ERP_MAPPING) |
 | `selectStockMappedByProcessId` | ERP 변환 데이터 조회 (승인 재시도용) |
 | `insertStockProcess` | 상태 이력 등록. `selectKey`로 LOG_ID 채번 |
 | `updateStockProcess` | 상태 이력 결과 갱신 |
-| `selectPriorState` | 중복·재처리 판단용 이전 이력 요약 |
+| `selectPriorState` | 처리유형별 중복·처리중·재처리 판단용 이전 이력 요약 |
 | `selectFieldMapList` / `selectMessage` | 필드 매핑, 메시지 마스터 조회 |
 | `selectCodeMapByLocation` / `selectCodeMapBySiteid` | 코드 매핑 조회 (From 창고 코드 / To 사업장 코드 각각) |
 
@@ -261,10 +360,21 @@ Oracle은 null 값을 바인딩할 때 타입을 지정하지 않으면 오류�
 
 | URL | 설명 |
 |---|---|
-| `POST /bp/pur/transfer/run` | 이체 프로세스 1회 실행 |
-| `POST /bp/pur/transfer/follow-up` | 5번 IF: 반품/택배 0건 대상 조회 |
+| `POST /bp/pur/transfer/run` | 신규이체 프로세스 1회 실행 |
+| `POST /bp/pur/transfer/follow-up/run` | 후속처리 프로세스 1회 실행 |
+| `GET/POST /bp/pur/transfer/follow-up` | 5번 IF 후속처리 대상 조회만 (처리하지 않음) |
 
-정기 실행이 필요하면 `@Scheduled` 메서드에서 `TransferAgentService.runTransferProcess()`를 호출하면 됩니다.
+**후속처리 스케줄** (`transfer-if.properties`)
+
+| 설정 | 기본값 | 설명 |
+|---|---|---|
+| `transfer.followup.schedule.enabled` | 코드 기본값 false, 예제 설정 true | 스케줄 사용 여부 |
+| `transfer.followup.schedule.fixed-delay-ms` | 60000 | 이전 실행 종료 후 다음 실행까지 간격 |
+| `transfer.followup.schedule.initial-delay-ms` | 60000 | 기동 후 첫 실행까지 대기 |
+
+- 여러 서버에서 동시에 켜면 같은 건을 중복 처리할 수 있으므로 한 서버에서만 켭니다.
+- `TransferAgentScheduler`에 `@EnableScheduling`을 붙여 두었습니다. 프로젝트 설정에 이미 있으면 지워도 됩니다.
+- 신규이체(`runTransferProcess`)는 스케줄 없이 수동 실행입니다.
 
 ---
 
@@ -307,13 +417,18 @@ EMS 1번 IF가 연동되기 전에는 `STOCK_NEW_FCT_EMS` 테이블을 EMS 응�
 - **To 사업장 코드 매핑 키**: `STOCK_NEW_FCT.TO_SITEID`(코드)로 `STOCK_CODE_MAP_MST.GEMS_TO_SITEID`를 조회합니다. `TO_SITEID_NM`(이름)은 조회에 쓰지 않습니다.
 - **PROCESS_TYPE_CD**: `STOCK_NEW_FCT`에는 EMS 응답값 대신 Agent가 `NEW_TRANSFER`를 채웁니다.
 - **STOCK_PROCESS_FCT.PROCESS_ID FK**: `STOCK_MAPPED_FCT.PROCESS_ID`를 참조하는 것으로 해석했습니다. 그래서 헤더 행을 이력보다 먼저 만듭니다.
-- **FOLLOWUP_ID 채번**: 후속처리 구현 때 쓸 시퀀스(`SEQ_STOCK_FOLLOWUP_ID`)만 만들어 두었습니다. EMS가 키를 주는 경우라면 시퀀스는 필요 없습니다.
+- **FOLLOWUP_ID 채번**: EMS가 후속처리 키를 주지 않아 Agent가 `SEQ_STOCK_FOLLOWUP_ID`로 채번합니다.
 - **STOCK_NEW_FCT 변경으로 빠진 컬럼**: `DELIVERY_QTY`, `RETURN_QTY`는 `STOCK_FU_FCT`(`YE_DELIVERYQTY`, `YE_RTNQTY`)로 옮겼습니다.
+- **2·4번 IF 요청 필드**: 전달받은 요청 필드 목록(PARTREQ_OID, TRANS_QTY, TO_BIN, TO_BASKET, TRANS_COST, TO_SITEID, LOCATION, TRANS_REQBY_NM)을 2번과 4번 IF에 같이 썼습니다. 4번 IF의 TO_BIN은 "변경한 To Bin"이라서 세 번째 자리를 8로 바꾼 값(현재 재고가 있는 Bin)을 보냅니다. 원래 Bin을 보내야 하면 알려주세요.
+- **2·4번 IF 응답 키**: 처리 성공 여부는 `RESULT_CD`, 오류 메시지는 `RESULT_MSG`라고 가정했습니다.
+- **3번 IF 요청 키**: 반려사유를 EMS 반려사유 필드명(`TRANS_REJT_REASON`)으로 보냅니다. 이전에는 `REJECT_REASON`이었습니다.
+- **ERP 이체 실패 시 반려**: ERP가 실패로 응답하면 반려합니다. 반려하면 다음 실행 때 같은 건이 중복으로 처리되므로, ERP 쪽 문제를 고친 뒤 재처리하려면 이력을 정리해야 합니다.
+- **후속처리 반려**: 3번 IF는 PARTREQ_OID 단위라서, 후속처리 반려가 EMS에서 원래 청구 건에 어떻게 반영되는지 확인이 필요합니다.
+- **후속처리 1건 기준**: 같은 PARTREQ_OID의 같은 처리유형은 한 번만 처리합니다. 같은 건에서 반품이 여러 번 나뉘어 들어오면(예: 2개, 다음 날 3개) 두 번째부터는 중복으로 처리되지 않습니다. 이런 경우가 있으면 기준을 정해야 합니다.
+- **원이체 기준**: ERP 이체가 성공한 신규이체를 원이체로 봅니다. EMS 승인(2번 IF)까지 성공했는지는 보지 않습니다.
+- **6번 IF 역이체 구분값**: 역이체도 같은 6번 IF로 From/To만 바꿔 보냅니다. ERP가 별도 구분값(이동유형 등)을 요구하면 추가해야 합니다.
 
 ## 9. 미구현 범위
 
-후속처리 흐름(PROCESS_TYPE_CD가 RETURN, ZERO_DELIVERY인 건)은 아직 구현하지 않았습니다. 5번 IF 조회 메서드와 `STOCK_FU_FCT` 테이블, 컬럼 상수(`TransferConst`)만 있고, 5번 IF 응답을 `STOCK_FU_FCT`에 적재하는 SQL과 Repository 메서드는 없습니다.
-
-- `ORIGINAL_TRANSFER_CHECK`: 원이체 존재여부 확인
-- `ERP_TRANSFER`: ERP 역이체
-- `GEMS_RESTORE`: EMS To Bin 원복 (4번 IF)
+- **후속처리 테스트 모드**: 신규이체처럼 5번 IF 대신 테이블을 읽는 테스트 모드는 없습니다.
+- **컴파일 검증**: Spring, MyBatis 라이브러리가 없어 최소 스텁으로만 컴파일을 확인했습니다. 실제 프로젝트 빌드와 DB 실행은 확인하지 않았습니다.

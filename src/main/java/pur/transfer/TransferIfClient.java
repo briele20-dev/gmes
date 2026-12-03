@@ -71,38 +71,38 @@ public class TransferIfClient {
     /* =========================================================
      * 2. 청구목록 내 To Bin 변경 및 이체승인
      * ========================================================= */
-    public Map<String, Object> approveTransfer(String partreqOid, Object toBin) {
-        Map<String, Object> req = new HashMap<String, Object>();
-        req.put(TransferConst.PARTREQ_OID, partreqOid);
-        req.put(TransferConst.TO_BIN, toBin);
+    /**
+     * 요청 : TransferConst.BIN_REQUEST_FIELDS (To Bin 은 세 번째 자리를 8 로 바꾼 값)
+     * 응답 : 처리 성공 여부(RESULT_CD), 오류 메시지(RESULT_MSG)
+     */
+    public Map<String, Object> approveTransfer(Map<String, Object> req) {
         return toMap(call(emsBaseUrl + pathApprove, HttpMethod.POST, req));
     }
 
     /* =========================================================
-     * 3. 이체 반려 요청
+     * 3. 이체 반려 요청 : 반려사유를 EMS 반려사유 필드(TRANS_REJT_REASON)에 담아 보낸다
      * ========================================================= */
     public Map<String, Object> rejectTransfer(String partreqOid, String rejectReason) {
         Map<String, Object> req = new HashMap<String, Object>();
         req.put(TransferConst.PARTREQ_OID, partreqOid);
-        req.put(TransferConst.REJECT_REASON, rejectReason);
+        req.put(TransferConst.TRANS_REJT_REASON, rejectReason);
         return toMap(call(emsBaseUrl + pathReject, HttpMethod.POST, req));
     }
 
     /* =========================================================
-     * 4. To Bin 원복 요청
+     * 4. To Bin 원복 요청 (ERP 역이체 성공 후)
+     *    요청 : TransferConst.BIN_REQUEST_FIELDS (TO_BIN = 변경한 To Bin, TRANS_QTY = 역이체 수량)
+     *    응답 : 처리 성공 여부(RESULT_CD), 오류 메시지(RESULT_MSG)
      * ========================================================= */
-    public Map<String, Object> restoreToBin(String partreqOid) {
-        Map<String, Object> req = new HashMap<String, Object>();
-        req.put(TransferConst.PARTREQ_OID, partreqOid);
+    public Map<String, Object> restoreToBin(Map<String, Object> req) {
         return toMap(call(emsBaseUrl + pathRestoreBin, HttpMethod.POST, req));
     }
 
     /* =========================================================
-     * 5. 후속처리 : 반품, 택배 0건 대상 조회
+     * 5. 후속처리 : 반품, 택배 0건 대상 조회 (request 없음)
      * ========================================================= */
-    public List<Map<String, Object>> getFollowUpTargets(Map<String, Object> param) {
-        Object body = call(emsBaseUrl + pathFollowUp, HttpMethod.POST,
-                param == null ? new HashMap<String, Object>() : param);
+    public List<Map<String, Object>> getFollowUpTargets() {
+        Object body = call(emsBaseUrl + pathFollowUp, HttpMethod.GET, null);
         return toList(body);
     }
 

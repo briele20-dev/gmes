@@ -1,0 +1,279 @@
+package pur.transfer;
+
+import java.math.BigDecimal;
+import java.net.SocketTimeoutException;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientResponseException;
+
+import static pur.transfer.TransferConst.*;
+import static pur.transfer.TransferUtils.*;
+
+/**
+ * 신규이체 / 후속처리가 같이 쓰는 단계 실행, 상태 이력, 반려, EMS Bin 요청 구성.
+ *
+ * 상태 이력(STOCK_PROCESS_FCT) 은 외부 IF 호출 전에 바로 커밋되어야 하므로
+ * 이 클래스와 호출 측 모두 @Transactional 로 묶지 않는다.
+ */
+@Component
+public class TransferStepSupport {
+
+    private static final Logger LOG = LoggerFactory.getLogger(TransferStepSupport.class);
+
+    @Autowired
+    private TransferIfClient ifClient;
+
+    @Autowired
+    private TransferRepository repository;
+
+    /** 외부 IF 호출 */
+    public interface IfCall {
+        Map<String, Object> call();
+    }
+
+    /* =====================================================================
+     * 처리 컨텍스트 / 상태 이력
+     * ===================================================================== */
+
+    /** 처리 1건의 공통 키 (PROCESS_ID, PARTREQ_OID, PROCESS_TYPE_CD, FOLLOWUP_ID) */
+    public Map<String, Object> newContext(String oid, String processId, String processTypeCd, String followupId) {
+        Map<String, Object> ctx = new HashMap<String, Object>();
+        ctx.put(PROCESS_ID, processId);
+        ctx.put(PARTREQ_OID, oid);
+        ctx.put(PROCESS_TYPE_CD, processTypeCd);
+        ctx.put(FOLLOWUP_ID, followupId);
+        return ctx;
+    }
+
+    public Long insertLog(Map<String, Object> ctx, String stepCd, String statusCd,
+                          String resultCd, String resultMsg, String gemsReqReason) {
+        Map<String, Object> log = new HashMap<String, Object>(ctx);
+        log.put(STEP_CD, stepCd);
+        log.put(STATUS_CD, statusCd);
+        log.put(RESULT_CD, resultCd);
+        log.put(RESULT_MSG, cut(resultMsg));
+        log.put(GEMS_REQ_REASON, cut(gemsReqReason));
+        return repository.insertProcessLog(log);
+    }
+
+    public void updateLog(Long logId, String statusCd, String resultCd, String resultMsg, String gemsReqReason) {
+        Map<String, Object> log = new HashMap<String, Object>();
+        log.put(LOG_ID, logId);
+        log.put(STATUS_CD, statusCd);
+        log.put(RESULT_CD, resultCd);
+        log.put(RESULT_MSG, cut(resultMsg));
+        log.put(GEMS_REQ_REASON, cut(gemsReqReason));
+        repository.updateProcessLog(log);
+    }
+
+    /**
+     * INTAKE 실패 이력 기록.
+     * STOCK_PROCESS_FCT 는 STOCK_NEW_FCT / STOCK_FU_FCT / STOCK_MAPPED_FCT 에 FK 가 걸려 있으므로,
+     * 키 컬럼만으로 부모 행을 만든 뒤(이미 있으면 그대로) INTAKE ERROR 이력을 남긴다.
+     * DB 장애 등으로 이것마저 실패하면 애플리케이션 로그에만 남는다.
+     */
+    public void recordIntakeError(Map<String, Object> ctx, RuntimeException cause) {
+        try {
+            repository.mergeNewKeyOnly(str(ctx.get(PARTREQ_OID)));
+            if (!isBlank(str(ctx.get(FOLLOWUP_ID)))) {
+                repository.mergeFuKeyOnly(ctx);
+            }
+            repository.insertMapped(ctx);
+            insertLog(ctx, STEP_INTAKE, STATUS_ERROR, null, cause.toString(), null);
+        } catch (RuntimeException e) {
+            LOG.error("[TRANSFER] INTAKE 실패 이력 기록 불가 (DB 확인 필요) PARTREQ_OID={}", ctx.get(PARTREQ_OID), e);
+        }
+    }
+
+    /* =====================================================================
+     * 외부 IF 단계 실행
+     * ===================================================================== */
+
+    /**
+     * IN_PROGRESS 이력 등록 -> IF 호출 -> 결과로 이력 갱신.
+     * <ul>
+     *   <li>HTTP 2xx + 성공 RESULT_CD(또는 RESULT_CD 없음) : SUCCESS</li>
+     *   <li>실패 RESULT_CD, HTTP 4xx                       : ERROR (상대가 실패로 응답함 -> 반려 대상)</li>
+     *   <li>HTTP 5xx, 연결 실패                             : ERROR (상대 장애 -> 반려하지 않음)</li>
+     *   <li>응답 대기 중 타임아웃 (상대 처리 여부 모름)     : UNKNOWN</li>
+     * </ul>
+     * 결과 Map : STATUS_CD, RESULT_CD, RESULT_MSG, LOG_ID, STEP_RESPONDED(Boolean)
+     * 이력 갱신이 실패하면 IN_PROGRESS 가 남으므로 다음 실행 때 보류 대상이 된다.
+     */
+    public Map<String, Object> runExternalStep(Map<String, Object> ctx, String stepCd,
+                                               String gemsReqReason, IfCall call) {
+        Long logId = insertLog(ctx, stepCd, STATUS_IN_PROGRESS, null, null, gemsReqReason);
+
+        String status;
+        String resultCd = null;
+        String resultMsg = null;
+        boolean responded = false;
+        try {
+            Map<String, Object> res = call.call();
+            if (res == null) {
+                res = new HashMap<String, Object>();
+            }
+            responded = true;
+            resultCd  = str(res.get(RESULT_CD));
+            resultMsg = str(res.get(RESULT_MSG));
+            status = isSuccessCode(resultCd) ? STATUS_SUCCESS : STATUS_ERROR;
+        } catch (RestClientResponseException e) {
+            // 4xx : 상대가 요청을 거절한 것 -> 반려 대상
+            // 5xx : 상대 서버 장애 -> 반려하지 않고 다음 실행 때 재처리
+            responded = e.getRawStatusCode() < 500;
+            status    = STATUS_ERROR;
+            resultCd  = String.valueOf(e.getRawStatusCode());
+            resultMsg = e.getResponseBodyAsString();
+        } catch (ResourceAccessException e) {
+            status    = isReadTimeout(e) ? STATUS_UNKNOWN : STATUS_ERROR;
+            resultMsg = e.getMessage();
+        } catch (RuntimeException e) {
+            status    = STATUS_ERROR;
+            resultMsg = e.toString();
+        }
+
+        if (!STATUS_SUCCESS.equals(status)) {
+            LOG.warn("[TRANSFER] {} {} PARTREQ_OID={}, RESULT_CD={}, RESULT_MSG={}",
+                    stepCd, status, ctx.get(PARTREQ_OID), resultCd, resultMsg);
+        }
+        updateLog(logId, status, resultCd, resultMsg, gemsReqReason);
+
+        Map<String, Object> result = new HashMap<String, Object>();
+        result.put(STATUS_CD, status);
+        result.put(RESULT_CD, resultCd);
+        result.put(RESULT_MSG, resultMsg);
+        result.put(LOG_ID, logId);
+        result.put(STEP_RESPONDED, responded);
+        return result;
+    }
+
+    /** 단계 결과 -> 요약 구분 */
+    public static String outcome(Map<String, Object> stepResult, String successOutcome) {
+        Object status = stepResult.get(STATUS_CD);
+        if (STATUS_SUCCESS.equals(status)) {
+            return successOutcome;
+        }
+        return STATUS_UNKNOWN.equals(status) ? OUT_UNKNOWN : OUT_ERROR;
+    }
+
+    /* =====================================================================
+     * IF-03 반려
+     * ===================================================================== */
+
+    /** GEMS_REJECT : 반려사유를 EMS 반려사유 필드에 담아 반려 요청 */
+    public String reject(Map<String, Object> ctx, final String reason) {
+        final String oid = str(ctx.get(PARTREQ_OID));
+        Map<String, Object> res = runExternalStep(ctx, STEP_GEMS_REJECT, reason, new IfCall() {
+            public Map<String, Object> call() {
+                return ifClient.rejectTransfer(oid, reason);
+            }
+        });
+        return outcome(res, OUT_REJECT);
+    }
+
+    /**
+     * 외부 IF 단계(runExternalStep) 실패 후 처리 (IF-03 2>, 3>).
+     * <ul>
+     *   <li>UNKNOWN (응답 대기 중 타임아웃) : 상대가 처리했을 수 있으므로 반려하지 않는다 -> UNKNOWN (다음 실행 때 보류)</li>
+     *   <li>상대가 응답하지 않은 ERROR (연결 실패 등) : 반려하지 않는다 -> ERROR (다음 실행 때 재처리)</li>
+     *   <li>상대가 실패로 응답 : 응답 메시지가 있으면 그 메시지를, 없으면 STOCK_MSG_MAP_MST 문구를
+     *       반려사유로 정하고, 실패한 단계의 STOCK_PROCESS_FCT 이력에 반려사유를 갱신한 뒤 반려 요청</li>
+     * </ul>
+     */
+    public String rejectOnStepFailure(Map<String, Object> ctx, Map<String, Object> stepResult,
+                                      String msgCd, String defaultMsg) {
+        String status = str(stepResult.get(STATUS_CD));
+        if (STATUS_UNKNOWN.equals(status)) {
+            return OUT_UNKNOWN;
+        }
+        if (!Boolean.TRUE.equals(stepResult.get(STEP_RESPONDED))) {
+            return OUT_ERROR;
+        }
+
+        String resultMsg = str(stepResult.get(RESULT_MSG));
+        String reason = isBlank(resultMsg) ? message(msgCd, defaultMsg) : resultMsg;
+
+        // 실패한 단계 이력에 반려사유 기록 (상태/응답값은 그대로)
+        Object logId = stepResult.get(LOG_ID);
+        if (logId != null) {
+            updateLog(Long.valueOf(logId.toString()), status, str(stepResult.get(RESULT_CD)), resultMsg, reason);
+        }
+        return reject(ctx, reason);
+    }
+
+    /** STOCK_MSG_MAP_MST 반려 메시지 문구 (없거나 조회 실패면 기본 문구) */
+    public String message(String msgCd, String defaultText) {
+        try {
+            String text = repository.selectMessage(MSG_TYPE_REJECT, msgCd);
+            return isBlank(text) ? defaultText : text;
+        } catch (RuntimeException e) {
+            LOG.warn("[TRANSFER] 메시지 마스터 조회 실패 MSG_CD={}", msgCd, e);
+            return defaultText;
+        }
+    }
+
+    /* =====================================================================
+     * IF-02 / IF-04 To Bin 요청
+     * ===================================================================== */
+
+    /**
+     * IF-02 이체승인용 To Bin : '-' 로 나눈 세 번째 자리 값을 8 로 바꾼다.
+     * 예) TB-01-1-55 -> TB-01-8-55
+     * 자리가 모자라면 IllegalArgumentException.
+     */
+    public static String toApprovalBin(String toBin) {
+        if (isBlank(toBin)) {
+            throw new IllegalArgumentException("To Bin 없음");
+        }
+        String[] seg = toBin.split(BIN_DELIMITER, -1);
+        if (seg.length <= APPROVAL_BIN_SEGMENT_IDX) {
+            throw new IllegalArgumentException("To Bin 형식 오류 (세 번째 자리 없음): " + toBin);
+        }
+        seg[APPROVAL_BIN_SEGMENT_IDX] = APPROVAL_BIN_SEGMENT_VALUE;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < seg.length; i++) {
+            if (i > 0) {
+                sb.append(BIN_DELIMITER);
+            }
+            sb.append(seg[i]);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * IF-02 / IF-04 요청 구성 : STOCK_NEW_FCT 원본 행 값에 이동수량과 To Bin 을 덮어쓴다.
+     */
+    public static Map<String, Object> buildBinRequest(Map<String, Object> newRow, BigDecimal qty, String toBin) {
+        Map<String, Object> req = new LinkedHashMap<String, Object>();
+        for (String k : BIN_REQUEST_FIELDS) {
+            req.put(k, newRow.get(k));
+        }
+        req.put(TRANS_QTY, qty);
+        req.put(TO_BIN, toBin);
+        return req;
+    }
+
+    /* ---------------- util ---------------- */
+
+    private static boolean isSuccessCode(String resultCd) {
+        return isBlank(resultCd) || SUCCESS_RESULT_CODES.contains(resultCd.toUpperCase());
+    }
+
+    /** 요청은 보냈으나 응답을 못 받은 경우 (connect timeout 은 제외) */
+    private static boolean isReadTimeout(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof SocketTimeoutException) {
+                String m = t.getMessage();
+                return m == null || !m.toLowerCase().contains("connect");
+            }
+        }
+        return false;
+    }
+}

@@ -1,7 +1,6 @@
 package pur.transfer;
 
 import java.math.BigDecimal;
-import java.net.SocketTimeoutException;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -14,10 +13,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.ResourceAccessException;
-import org.springframework.web.client.RestClientResponseException;
 
 import static pur.transfer.TransferConst.*;
+import static pur.transfer.TransferUtils.*;
 
 /**
  * 재고이체 청구목록 처리 및 이체정보 전달 메인 프로세스 (PROCESS_TYPE_CD = NEW_TRANSFER).
@@ -36,12 +34,12 @@ import static pur.transfer.TransferConst.*;
  *                  가용 >= 요청 : 전량이체, 가용 < 요청 : GEMS_REJECT (부분이체 없음)
  *   ERP_MAPPING    필드/코드 매핑 -> STOCK_MAPPED_FCT 의 PI_* 컬럼 갱신
  *   ERP_TRANSFER   [IF-6] ERP 이체정보 전달
- *   GEMS_APPROVAL  [IF-2] EMS To Bin 변경 및 이체승인
+ *                  실패 응답 -> 응답 메시지(없으면 메시지 마스터 문구)로 GEMS_REJECT
+ *   GEMS_APPROVAL  [IF-2] EMS To Bin 변경(세 번째 자리 8) 및 이체승인
  *   GEMS_REJECT    [IF-3] EMS 반려
  * </pre>
  *
- * 단계마다 STOCK_PROCESS_FCT 에 이력을 남긴다.
- * 외부 IF 호출 전 IN_PROGRESS 로 먼저 기록하고, 결과에 따라 SUCCESS / ERROR / UNKNOWN 으로 갱신한다.
+ * 단계마다 STOCK_PROCESS_FCT 에 이력을 남긴다 (TransferStepSupport).
  * 외부 호출이 섞여 있으므로 @Transactional 로 묶지 않는다 (이력이 즉시 커밋되어야 함).
  */
 @Service
@@ -49,23 +47,14 @@ public class TransferAgentService {
 
     private static final Logger LOG = LoggerFactory.getLogger(TransferAgentService.class);
 
-    private static final int MAX_MSG_LEN = 1000;
-
-    /* 처리 결과 구분 (요약 집계용) */
-    private static final String OUT_FULL      = "FULL";
-    private static final String OUT_RESUME    = "RESUME";
-    private static final String OUT_REJECT    = "REJECT";
-    private static final String OUT_DUPLICATE = "DUPLICATE";
-    private static final String OUT_HOLD      = "HOLD";
-    private static final String OUT_SKIP      = "SKIP";
-    private static final String OUT_ERROR     = "ERROR";
-    private static final String OUT_UNKNOWN   = "UNKNOWN";
-
     @Autowired
     private TransferIfClient ifClient;
 
     @Autowired
     private TransferRepository repository;
+
+    @Autowired
+    private TransferStepSupport step;
 
     /* 필드 매핑 마스터로 채워지지 않을 때 쓰는 ERP 기본값 */
     @Value("${transfer.erp.default.PI_BWTAR:}")
@@ -81,11 +70,6 @@ public class TransferAgentService {
     private static final String REQUEST_LIST_SOURCE_DB = "DB";
     @Value("${transfer.test.request-list-source:IF}")
     private String requestListSource;
-
-    /** 외부 IF 호출 */
-    private interface IfCall {
-        Map<String, Object> call();
-    }
 
     /* =====================================================================
      * 메인 프로세스
@@ -152,7 +136,7 @@ public class TransferAgentService {
             return OUT_SKIP;
         }
 
-        Map<String, Object> prior = repository.selectPriorState(oid);
+        Map<String, Object> prior = repository.selectPriorState(oid, PROCESS_TYPE_NEW_TRANSFER);
         String erpDoneProcessId = str(prior.get("ERP_DONE_PROCESS_ID"));
         int erpPendingCnt   = toInt(prior.get("ERP_PENDING_CNT"));
         int approvalDoneCnt = toInt(prior.get("APPROVAL_DONE_CNT"));
@@ -162,9 +146,9 @@ public class TransferAgentService {
         if (approvalDoneCnt > 0 || rejectCnt > 0) {
             Map<String, Object> ctx = newContext(oid, repository.nextProcessId());
             repository.insertMapped(ctx);   // STOCK_PROCESS_FCT FK 부모 행
-            String reason = message(MSG_CD_DUPLICATE, DEFAULT_MSG_DUPLICATE);
-            insertLog(ctx, STEP_INTAKE, STATUS_REJECTED, null, reason, reason);
-            String out = reject(ctx, reason);
+            String reason = step.message(MSG_CD_DUPLICATE, DEFAULT_MSG_DUPLICATE);
+            step.insertLog(ctx, STEP_INTAKE, STATUS_REJECTED, null, reason, reason);
+            String out = step.reject(ctx, reason);
             return OUT_REJECT.equals(out) ? OUT_DUPLICATE : out;
         }
 
@@ -197,20 +181,20 @@ public class TransferAgentService {
         } catch (RuntimeException e) {
             // 다음 실행 때 신규로 재처리된다 (INTAKE ERROR 는 중복/보류 판단에 쓰이지 않음)
             LOG.error("[TRANSFER] INTAKE 실패 PARTREQ_OID={}", oid, e);
-            recordIntakeError(ctx, e);
+            step.recordIntakeError(ctx, e);
             return OUT_ERROR;
         }
-        Long logId = insertLog(ctx, STEP_INTAKE, STATUS_SUCCESS, null, null, null);
+        Long logId = step.insertLog(ctx, STEP_INTAKE, STATUS_SUCCESS, null, null, null);
 
         /* ---------- 기반려 건 ---------- */
         String gemsRejectReason = str(newRow.get(TRANS_REJT_REASON));
         if (!isBlank(gemsRejectReason)) {
             LOG.info("[TRANSFER] 기반려 청구 -> 반려 PARTREQ_OID={}, 사유={}", oid, gemsRejectReason);
-            return reject(ctx, gemsRejectReason);
+            return step.reject(ctx, gemsRejectReason);
         }
 
         /* ---------- STOCK_MAPPING : 가용재고 확인 ---------- */
-        logId = insertLog(ctx, STEP_STOCK_MAPPING, STATUS_IN_PROGRESS, null, null, null);
+        logId = step.insertLog(ctx, STEP_STOCK_MAPPING, STATUS_IN_PROGRESS, null, null, null);
 
         BigDecimal totalStock = toDecimal(newRow.get(CURBAL));
         BigDecimal lineStock  = toDecimal(newRow.get(LINE_INV));
@@ -220,68 +204,55 @@ public class TransferAgentService {
                 + ", 가용재고=" + plain(availQty) + ", 요청수량=" + plain(reqQty);
 
         if (reqQty.signum() <= 0) {
-            String reason = message(MSG_CD_INVALID_QTY, DEFAULT_MSG_INVALID_QTY);
-            updateLog(logId, STATUS_REJECTED, null, stockMsg, reason);
-            return reject(ctx, reason);
+            return rejectAtStep(ctx, logId, stockMsg, MSG_CD_INVALID_QTY, DEFAULT_MSG_INVALID_QTY);
         }
         if (availQty.signum() <= 0) {
-            String reason = message(MSG_CD_NO_STOCK, DEFAULT_MSG_NO_STOCK);
-            updateLog(logId, STATUS_REJECTED, null, stockMsg, reason);
-            return reject(ctx, reason);
+            return rejectAtStep(ctx, logId, stockMsg, MSG_CD_NO_STOCK, DEFAULT_MSG_NO_STOCK);
         }
-
         // 전량 이체만 처리한다. 가용재고가 요청수량보다 적으면 부분이체 없이 반려한다.
         if (availQty.compareTo(reqQty) < 0) {
-            String reason = message(MSG_CD_SHORT_STOCK, DEFAULT_MSG_SHORT_STOCK);
-            updateLog(logId, STATUS_REJECTED, null, stockMsg, reason);
-            return reject(ctx, reason);
+            return rejectAtStep(ctx, logId, stockMsg, MSG_CD_SHORT_STOCK, DEFAULT_MSG_SHORT_STOCK);
         }
-        updateLog(logId, STATUS_SUCCESS, null, stockMsg, null);
+        step.updateLog(logId, STATUS_SUCCESS, null, stockMsg, null);
 
         /* ---------- ERP_MAPPING : ERP 변환 및 FCT 적재 ---------- */
-        logId = insertLog(ctx, STEP_ERP_MAPPING, STATUS_IN_PROGRESS, null, null, null);
+        logId = step.insertLog(ctx, STEP_ERP_MAPPING, STATUS_IN_PROGRESS, null, null, null);
         Map<String, Object> mapped;
         try {
             mapped = buildErpMapped(ctx, newRow, availQty, fieldMaps);
             repository.updateMapped(mapped);
         } catch (RuntimeException e) {
+            // 마스터 데이터 문제일 가능성이 높아 반려하지 않고 ERROR -> 마스터 보완 후 다음 실행 때 재처리
             LOG.error("[TRANSFER] ERP 변환 실패 PARTREQ_OID={}", oid, e);
-            updateLog(logId, STATUS_ERROR, null, e.getMessage(), null);
+            step.updateLog(logId, STATUS_ERROR, null, e.getMessage(), null);
             return OUT_ERROR;
         }
-        updateLog(logId, STATUS_SUCCESS, null, null, null);
+        step.updateLog(logId, STATUS_SUCCESS, null, null, null);
 
         /* ---------- ERP_TRANSFER : [IF-6] ERP 이체정보 전달 ---------- */
         final Map<String, Object> erpRequest = toErpRequest(mapped);
-        Map<String, Object> erpResult = runExternalStep(ctx, STEP_ERP_TRANSFER, null, new IfCall() {
-            public Map<String, Object> call() {
-                return ifClient.sendTransferToErp(erpRequest);
-            }
-        });
+        Map<String, Object> erpResult = step.runExternalStep(ctx, STEP_ERP_TRANSFER, null,
+                new TransferStepSupport.IfCall() {
+                    public Map<String, Object> call() {
+                        return ifClient.sendTransferToErp(erpRequest);
+                    }
+                });
         if (!STATUS_SUCCESS.equals(erpResult.get(STATUS_CD))) {
-            // ERROR : 다음 실행 때 신규로 재처리, UNKNOWN : 수동확인 전까지 보류
-            return outcome(erpResult, null);
+            // [IF-3] ERP 가 실패로 응답했으면 응답 메시지(없으면 메시지 마스터 문구)로 반려
+            //        연결 실패 : ERROR (다음 실행 때 재처리), 응답 타임아웃 : UNKNOWN (수동확인 전까지 보류)
+            return step.rejectOnStepFailure(ctx, erpResult, MSG_CD_ERP_FAIL, DEFAULT_MSG_ERP_FAIL);
         }
 
         /* ---------- GEMS_APPROVAL : [IF-2] EMS To Bin 변경 및 이체승인 ---------- */
-        return approve(ctx, oid, newRow.get(TO_BIN), OUT_FULL);
+        return approve(ctx, newRow, reqQty, OUT_FULL);
     }
 
-    /**
-     * INTAKE 실패 이력 기록.
-     * STOCK_PROCESS_FCT 는 STOCK_NEW_FCT / STOCK_MAPPED_FCT 에 FK 가 걸려 있으므로,
-     * 원본 적재가 실패했으면 키 컬럼만으로 부모 행을 만든 뒤 INTAKE ERROR 이력을 남긴다.
-     * (데이터 길이·형식 오류처럼 원본 값 때문에 실패한 경우는 키만으로 적재 가능)
-     * DB 장애 등으로 이것마저 실패하면 애플리케이션 로그에만 남는다.
-     */
-    private void recordIntakeError(Map<String, Object> ctx, RuntimeException cause) {
-        try {
-            repository.mergeNewKeyOnly(ctx);  // STOCK_NEW_FCT 부모 행 (이미 있으면 그대로)
-            repository.insertMapped(ctx);     // STOCK_MAPPED_FCT 헤더 (INTAKE 에서 만들기 전에 실패했으므로 없음)
-            insertLog(ctx, STEP_INTAKE, STATUS_ERROR, null, cause.toString(), null);
-        } catch (RuntimeException e) {
-            LOG.error("[TRANSFER] INTAKE 실패 이력 기록 불가 (DB 확인 필요) PARTREQ_OID={}", ctx.get(PARTREQ_OID), e);
-        }
+    /** STOCK_MAPPING 단계 반려 : 이력을 REJECTED 로 갱신하고 EMS 반려 요청 */
+    private String rejectAtStep(Map<String, Object> ctx, Long logId, String stockMsg,
+                                String msgCd, String defaultMsg) {
+        String reason = step.message(msgCd, defaultMsg);
+        step.updateLog(logId, STATUS_REJECTED, null, stockMsg, reason);
+        return step.reject(ctx, reason);
     }
 
     /** ERP 이체는 끝났는데 EMS 승인이 실패했던 건 : 같은 PROCESS_ID 로 승인만 재시도 */
@@ -290,33 +261,40 @@ public class TransferAgentService {
         Map<String, Object> mapped = repository.selectMappedByProcessId(processId);
         if (mapped == null) {
             LOG.error("[TRANSFER] 승인 재시도 불가 - 변환 데이터 없음 PROCESS_ID={}", processId);
-            insertLog(ctx, STEP_GEMS_APPROVAL, STATUS_ERROR, null, "STOCK_MAPPED_FCT 데이터 없음", null);
+            step.insertLog(ctx, STEP_GEMS_APPROVAL, STATUS_ERROR, null, "STOCK_MAPPED_FCT 데이터 없음", null);
             return OUT_ERROR;
         }
         LOG.info("[TRANSFER] EMS 승인 재시도 PARTREQ_OID={}, PROCESS_ID={}", oid, processId);
-        return approve(ctx, oid, item.get(TO_BIN), OUT_RESUME);
+        // 수량은 ERP 에 실제로 보낸 값(PI_MENGE)
+        return approve(ctx, normalizeNew(item), toDecimal(mapped.get(PI_MENGE)), OUT_RESUME);
     }
 
-    /** GEMS_APPROVAL : [IF-2] */
-    private String approve(Map<String, Object> ctx, final String oid, final Object toBin,
+    /**
+     * GEMS_APPROVAL : [IF-2] To Bin 변경 및 이체승인.
+     * To Bin 은 세 번째 자리 값을 8 로 바꿔서 보낸다 (TB-01-1-55 -> TB-01-8-55).
+     * 승인 실패는 반려하지 않는다 (ERP 이체가 이미 끝났으므로) -> 다음 실행 때 승인만 재시도.
+     */
+    private String approve(Map<String, Object> ctx, Map<String, Object> newRow, BigDecimal qty,
                            String successOutcome) {
-        Map<String, Object> res = runExternalStep(ctx, STEP_GEMS_APPROVAL, null, new IfCall() {
-            public Map<String, Object> call() {
-                return ifClient.approveTransfer(oid, toBin);
-            }
-        });
-        return outcome(res, successOutcome);
+        String approvalBin;
+        try {
+            approvalBin = TransferStepSupport.toApprovalBin(str(newRow.get(TO_BIN)));
+        } catch (IllegalArgumentException e) {
+            step.insertLog(ctx, STEP_GEMS_APPROVAL, STATUS_ERROR, null, e.getMessage(), null);
+            return OUT_ERROR;
+        }
+        final Map<String, Object> req = TransferStepSupport.buildBinRequest(newRow, qty, approvalBin);
+        Map<String, Object> res = step.runExternalStep(ctx, STEP_GEMS_APPROVAL, null,
+                new TransferStepSupport.IfCall() {
+                    public Map<String, Object> call() {
+                        return ifClient.approveTransfer(req);
+                    }
+                });
+        return TransferStepSupport.outcome(res, successOutcome);
     }
 
-    /** GEMS_REJECT : [IF-3] */
-    private String reject(Map<String, Object> ctx, final String reason) {
-        final String oid = str(ctx.get(PARTREQ_OID));
-        Map<String, Object> res = runExternalStep(ctx, STEP_GEMS_REJECT, reason, new IfCall() {
-            public Map<String, Object> call() {
-                return ifClient.rejectTransfer(oid, reason);
-            }
-        });
-        return outcome(res, OUT_REJECT);
+    private Map<String, Object> newContext(String oid, String processId) {
+        return step.newContext(oid, processId, PROCESS_TYPE_NEW_TRANSFER, null);
     }
 
     /* =====================================================================
@@ -325,8 +303,7 @@ public class TransferAgentService {
 
     /**
      * STOCK_FIELD_MAP_MST(ERP 필드 <- EMS 필드, 1:1 매핑 필드) 로 1차 매핑한 뒤
-     * STOCK_CODE_MAP_MST 코드로 매핑하는 4개 필드(PI_FWER, PI_FLGO, PI_TWER, PI_TLGO)를 채우고,
-     * 이체수량을 확정값으로 덮어쓴다.
+     * STOCK_CODE_MAP_MST 코드로 매핑하는 4개 필드(PI_FWER, PI_FLGO, PI_TWER, PI_TLGO)를 채운다.
      */
     private Map<String, Object> buildErpMapped(Map<String, Object> ctx, Map<String, Object> newRow,
                                                BigDecimal availQty,
@@ -371,12 +348,17 @@ public class TransferAgentService {
         putIfBlank(mapped, PI_ZZPURCHASER_ID, defaultPurchaserId);
 
         // 4) 필수값 확인
+        checkErpRequired(mapped);
+        return mapped;
+    }
+
+    /** ERP 전송 전 필수값 확인 (후속처리 역이체에서도 사용) */
+    static void checkErpRequired(Map<String, Object> mapped) {
         for (String k : ERP_REQUIRED_FIELDS) {
             if (isBlank(str(mapped.get(k)))) {
                 throw new IllegalStateException("ERP 필수값 누락: " + k);
             }
         }
-        return mapped;
     }
 
     /** 코드 매핑 조회 결과가 정확히 1건인지 확인 (없거나 ERP 코드가 여러 개면 ERP_MAPPING ERROR) */
@@ -394,111 +376,13 @@ public class TransferAgentService {
         return rows.get(0);
     }
 
-    private Map<String, Object> toErpRequest(Map<String, Object> mapped) {
+    /** 6번 IF 요청 : ERP_REQUEST_FIELDS 만 보낸다 (후속처리 역이체에서도 사용) */
+    static Map<String, Object> toErpRequest(Map<String, Object> mapped) {
         Map<String, Object> req = new LinkedHashMap<String, Object>();
         for (String k : ERP_REQUEST_FIELDS) {
             req.put(k, mapped.get(k));
         }
         return req;
-    }
-
-    /* =====================================================================
-     * 외부 IF 단계 실행 + 상태 이력
-     * ===================================================================== */
-
-    /**
-     * IN_PROGRESS 이력 등록 -> IF 호출 -> 결과로 이력 갱신.
-     * <ul>
-     *   <li>HTTP 2xx + 성공 RESULT_CD(또는 RESULT_CD 없음) : SUCCESS</li>
-     *   <li>실패 RESULT_CD, HTTP 오류, 연결 실패           : ERROR</li>
-     *   <li>응답 대기 중 타임아웃 (상대 처리 여부 모름)     : UNKNOWN</li>
-     * </ul>
-     * 이력 갱신이 실패하면 IN_PROGRESS 가 남으므로 다음 실행 때 보류 대상이 된다.
-     */
-    private Map<String, Object> runExternalStep(Map<String, Object> ctx, String stepCd,
-                                                String gemsReqReason, IfCall call) {
-        Long logId = insertLog(ctx, stepCd, STATUS_IN_PROGRESS, null, null, gemsReqReason);
-
-        String status;
-        String resultCd = null;
-        String resultMsg = null;
-        try {
-            Map<String, Object> res = call.call();
-            if (res == null) {
-                res = new HashMap<String, Object>();
-            }
-            resultCd  = str(res.get(RESULT_CD));
-            resultMsg = str(res.get(RESULT_MSG));
-            status = isSuccessCode(resultCd) ? STATUS_SUCCESS : STATUS_ERROR;
-        } catch (RestClientResponseException e) {
-            status    = STATUS_ERROR;
-            resultCd  = String.valueOf(e.getRawStatusCode());
-            resultMsg = e.getResponseBodyAsString();
-        } catch (ResourceAccessException e) {
-            status    = isReadTimeout(e) ? STATUS_UNKNOWN : STATUS_ERROR;
-            resultMsg = e.getMessage();
-        } catch (RuntimeException e) {
-            status    = STATUS_ERROR;
-            resultMsg = e.toString();
-        }
-
-        if (!STATUS_SUCCESS.equals(status)) {
-            LOG.warn("[TRANSFER] {} {} PARTREQ_OID={}, RESULT_CD={}, RESULT_MSG={}",
-                    stepCd, status, ctx.get(PARTREQ_OID), resultCd, resultMsg);
-        }
-        updateLog(logId, status, resultCd, resultMsg, gemsReqReason);
-
-        Map<String, Object> result = new HashMap<String, Object>();
-        result.put(STATUS_CD, status);
-        result.put(RESULT_CD, resultCd);
-        result.put(RESULT_MSG, resultMsg);
-        return result;
-    }
-
-    private Map<String, Object> newContext(String oid, String processId) {
-        Map<String, Object> ctx = new HashMap<String, Object>();
-        ctx.put(PROCESS_ID, processId);
-        ctx.put(PARTREQ_OID, oid);
-        ctx.put(PROCESS_TYPE_CD, PROCESS_TYPE_NEW_TRANSFER);
-        return ctx;
-    }
-
-    private Long insertLog(Map<String, Object> ctx, String stepCd, String statusCd,
-                           String resultCd, String resultMsg, String gemsReqReason) {
-        Map<String, Object> log = new HashMap<String, Object>(ctx);
-        log.put(STEP_CD, stepCd);
-        log.put(STATUS_CD, statusCd);
-        log.put(RESULT_CD, resultCd);
-        log.put(RESULT_MSG, cut(resultMsg));
-        log.put(GEMS_REQ_REASON, cut(gemsReqReason));
-        return repository.insertProcessLog(log);
-    }
-
-    private void updateLog(Long logId, String statusCd, String resultCd, String resultMsg,
-                           String gemsReqReason) {
-        Map<String, Object> log = new HashMap<String, Object>();
-        log.put(LOG_ID, logId);
-        log.put(STATUS_CD, statusCd);
-        log.put(RESULT_CD, resultCd);
-        log.put(RESULT_MSG, cut(resultMsg));
-        log.put(GEMS_REQ_REASON, cut(gemsReqReason));
-        repository.updateProcessLog(log);
-    }
-
-    /** 단계 결과 -> 요약 구분 */
-    private static String outcome(Map<String, Object> stepResult, String successOutcome) {
-        Object status = stepResult.get(STATUS_CD);
-        if (STATUS_SUCCESS.equals(status)) {
-            return successOutcome;
-        }
-        return STATUS_UNKNOWN.equals(status) ? OUT_UNKNOWN : OUT_ERROR;
-    }
-
-    /* =====================================================================
-     * 5번 IF : 후속처리 (반품, 택배 0건) 대상 조회
-     * ===================================================================== */
-    public List<Map<String, Object>> getFollowUpTargets(Map<String, Object> param) {
-        return ifClient.getFollowUpTargets(param);
     }
 
     /* =====================================================================
@@ -512,81 +396,9 @@ public class TransferAgentService {
     private static Map<String, Object> normalizeNew(Map<String, Object> item) {
         Map<String, Object> newRow = new HashMap<String, Object>(item);
         for (String k : NEW_NUMBER_FIELDS) {
-            Object v = item.get(k);
-            newRow.put(k, v == null || v.toString().trim().isEmpty() ? null : toDecimal(v));
+            newRow.put(k, toDecimalOrNull(item.get(k)));
         }
         newRow.put(PROCESS_TYPE_CD, PROCESS_TYPE_NEW_TRANSFER);
         return newRow;
-    }
-
-    private String message(String msgCd, String defaultText) {
-        try {
-            String text = repository.selectMessage(MSG_TYPE_REJECT, msgCd);
-            return isBlank(text) ? defaultText : text;
-        } catch (RuntimeException e) {
-            LOG.warn("[TRANSFER] 메시지 마스터 조회 실패 MSG_CD={}", msgCd, e);
-            return defaultText;
-        }
-    }
-
-    private static boolean isSuccessCode(String resultCd) {
-        return isBlank(resultCd) || SUCCESS_RESULT_CODES.contains(resultCd.toUpperCase());
-    }
-
-    /** 요청은 보냈으나 응답을 못 받은 경우 (connect timeout 은 제외) */
-    private static boolean isReadTimeout(Throwable e) {
-        for (Throwable t = e; t != null; t = t.getCause()) {
-            if (t instanceof SocketTimeoutException) {
-                String m = t.getMessage();
-                return m == null || !m.toLowerCase().contains("connect");
-            }
-        }
-        return false;
-    }
-
-    /** 재고수량(Number) -> BigDecimal. null/빈값은 0 */
-    private static BigDecimal toDecimal(Object v) {
-        if (v == null) {
-            return BigDecimal.ZERO;
-        }
-        if (v instanceof BigDecimal) {
-            return (BigDecimal) v;
-        }
-        if (v instanceof Number) {
-            return new BigDecimal(v.toString());
-        }
-        String s = v.toString().trim().replace(",", "");
-        return s.isEmpty() ? BigDecimal.ZERO : new BigDecimal(s);
-    }
-
-    private static int toInt(Object v) {
-        return v instanceof Number ? ((Number) v).intValue() : (v == null ? 0 : Integer.parseInt(v.toString()));
-    }
-
-    private static String plain(BigDecimal v) {
-        return v.stripTrailingZeros().toPlainString();
-    }
-
-    private static void putIfBlank(Map<String, Object> map, String key, String value) {
-        if (isBlank(str(map.get(key))) && !isBlank(value)) {
-            map.put(key, value);
-        }
-    }
-
-    private static String str(Object v) {
-        return v == null ? null : v.toString().trim();
-    }
-
-    private static boolean isBlank(String s) {
-        return s == null || s.isEmpty();
-    }
-
-    private static String cut(String s) {
-        return s == null || s.length() <= MAX_MSG_LEN ? s : s.substring(0, MAX_MSG_LEN);
-    }
-
-    private static void increase(Map<String, Object> summary, String key) {
-        Object cur = summary.get(key);
-        summary.put(key, (cur instanceof Integer ? (Integer) cur : 0) + 1);
     }
 }

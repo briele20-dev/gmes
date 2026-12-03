@@ -11,7 +11,7 @@ import org.springframework.stereotype.Repository;
 /**
  * 재고이체 테이블 접근 (MyBatis, Map 기반).
  *
- * STOCK_NEW_FCT / STOCK_MAPPED_FCT / STOCK_PROCESS_FCT
+ * STOCK_NEW_FCT / STOCK_FU_FCT / STOCK_MAPPED_FCT / STOCK_PROCESS_FCT
  * STOCK_FIELD_MAP_MST / STOCK_CODE_MAP_MST / STOCK_MSG_MAP_MST
  *
  * 주의 : 상태 이력(IN_PROGRESS 등)이 외부 IF 호출 전에 바로 커밋되어야 하므로
@@ -39,20 +39,47 @@ public class TransferRepository {
         return sqlSession.update(NS + "mergeStockNew", newRow);
     }
 
+    /**
+     * 키 컬럼만으로 STOCK_NEW_FCT 부모 행 생성 (PROCESS_TYPE_CD = NEW_TRANSFER). 이미 있으면 그대로 둔다.
+     * INTAKE 실패 이력, 원이체가 없는 후속처리 건의 FK 를 만족시키기 위함.
+     */
+    public int mergeNewKeyOnly(String partreqOid) {
+        Map<String, Object> param = new HashMap<String, Object>();
+        param.put(TransferConst.PARTREQ_OID, partreqOid);
+        param.put(TransferConst.PROCESS_TYPE_CD, TransferConst.PROCESS_TYPE_NEW_TRANSFER);
+        return sqlSession.update(NS + "mergeStockNewKeyOnly", param);
+    }
+
+    /** 원이체 STOCK_NEW_FCT 행 (IF-04 To Bin 원복 요청 구성용) */
+    public Map<String, Object> selectNewByOid(String partreqOid) {
+        Map<String, Object> param = new HashMap<String, Object>();
+        param.put(TransferConst.PARTREQ_OID, partreqOid);
+        return sqlSession.selectOne(NS + "selectStockNewByOid", param);
+    }
+
+    /* ---------------- STOCK_FU_FCT ---------------- */
+
+    /** 후속처리 ID 채번 */
+    public String nextFollowupId() {
+        return sqlSession.selectOne(NS + "selectNextFollowupId");
+    }
+
+    /** 5번 IF 후속처리 대상 적재 */
+    public int insertFu(Map<String, Object> fuRow) {
+        return sqlSession.insert(NS + "insertStockFu", fuRow);
+    }
+
+    /** INTAKE 실패 이력용 : 키 컬럼만으로 STOCK_FU_FCT 행 생성 (이미 있으면 그대로) */
+    public int mergeFuKeyOnly(Map<String, Object> ctx) {
+        return sqlSession.update(NS + "mergeStockFuKeyOnly", ctx);
+    }
+
     /* ---------------- STOCK_MAPPED_FCT ---------------- */
 
     /**
-     * 처리 헤더 행 생성 (PROCESS_ID, PARTREQ_OID, FOLLOWUP_ID).
+     * 처리 헤더 행 생성 (PROCESS_ID, PARTREQ_OID, FOLLOWUP_ID, PROCESS_TYPE_CD).
      * STOCK_PROCESS_FCT 가 PROCESS_ID 를 참조하므로 상태 이력보다 먼저 만들어야 한다.
      */
-    /**
-     * INTAKE 실패 시 이력용 : PARTREQ_OID, PROCESS_TYPE_CD 만으로 STOCK_NEW_FCT 부모 행 생성.
-     * 이미 있으면 그대로 둔다.
-     */
-    public int mergeNewKeyOnly(Map<String, Object> ctx) {
-        return sqlSession.update(NS + "mergeStockNewKeyOnly", ctx);
-    }
-
     public int insertMapped(Map<String, Object> header) {
         return sqlSession.insert(NS + "insertStockMapped", header);
     }
@@ -83,15 +110,26 @@ public class TransferRepository {
     }
 
     /**
-     * 신규이체 기처리 상태 요약 (중복 / 재처리 판단용).
-     * ERP_DONE_PROCESS_ID, ERP_PENDING_CNT, APPROVAL_DONE_CNT, REJECT_CNT
+     * 처리유형별 기처리 상태 요약 (중복 / 처리중 / 재처리 판단용).
+     * ERP_DONE_PROCESS_ID, ERP_PENDING_CNT, APPROVAL_DONE_CNT,
+     * RESTORE_DONE_CNT, RESTORE_PENDING_CNT, REJECT_CNT
      */
-    public Map<String, Object> selectPriorState(String partreqOid) {
+    public Map<String, Object> selectPriorState(String partreqOid, String processTypeCd) {
         Map<String, Object> param = new HashMap<String, Object>();
         param.put(TransferConst.PARTREQ_OID, partreqOid);
-        param.put(TransferConst.PROCESS_TYPE_CD, TransferConst.PROCESS_TYPE_NEW_TRANSFER);
+        param.put(TransferConst.PROCESS_TYPE_CD, processTypeCd);
         Map<String, Object> res = sqlSession.selectOne(NS + "selectPriorState", param);
         return res == null ? new HashMap<String, Object>() : res;
+    }
+
+    /**
+     * 후속처리 원이체 : 같은 PARTREQ_OID 의 신규이체(NEW_TRANSFER) 중 ERP 이체가 성공한 마지막 처리의
+     * STOCK_MAPPED_FCT 행 (ERP 에 실제로 보낸 PI_* 값). 없으면 null.
+     */
+    public Map<String, Object> selectOriginalTransfer(String partreqOid) {
+        Map<String, Object> param = new HashMap<String, Object>();
+        param.put(TransferConst.PARTREQ_OID, partreqOid);
+        return sqlSession.selectOne(NS + "selectOriginalTransfer", param);
     }
 
     /* ---------------- [TEMP] 1번 IF 연동 전 테스트용 ---------------- */

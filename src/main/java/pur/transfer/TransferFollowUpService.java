@@ -1,0 +1,312 @@
+package pur.transfer;
+
+import java.math.BigDecimal;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import static pur.transfer.TransferConst.*;
+import static pur.transfer.TransferUtils.*;
+
+/**
+ * 후속처리 (반품, 택배 0개 수량) 프로세스 : PROCESS_TYPE_CD = RETURN / ZERO_DELIVERY.
+ *
+ * <pre>
+ * [IF-5] EMS 후속처리 대상 조회 (1분 주기, TransferAgentScheduler) -> 응답 없음이면 종료
+ * 건별:
+ *   (처리유형 판단)  택배 0개 : YE_DELIVERYQTY = 0 -> ZERO_DELIVERY
+ *                    반품     : YE_RTNQTY > 0     -> RETURN
+ *                    둘 다 아니면 처리 대상 아님 (SKIP)
+ *   (처리대상 확인)  같은 PARTREQ_OID + 처리유형의 이력
+ *      - To Bin 원복 완료 or 반려 이력          : 중복 -> 대상 아님 (반려하지 않음)
+ *      - ERP 역이체 / To Bin 원복 처리중·결과미확인 : 처리중 -> 보류
+ *      - ERP 역이체 성공, To Bin 원복 미완료     : GEMS_RESTORE 만 재시도
+ *      - 그 외                                  : 신규 처리
+ *   INTAKE                   STOCK_FU_FCT 적재 + STOCK_MAPPED_FCT 헤더 생성
+ *   ORIGINAL_TRANSFER_CHECK  원이체(NEW_TRANSFER, ERP 이체 성공) 조회. 없으면 GEMS_REJECT
+ *   ERP_MAPPING              원이체 변환값의 From/To 역변환 + 역이체 수량 -> STOCK_MAPPED_FCT 갱신
+ *                            실패하면 GEMS_REJECT
+ *   ERP_TRANSFER             [IF-6] ERP 역이체 요청
+ *                            실패 응답 -> 응답 메시지(없으면 메시지 마스터 문구)로 GEMS_REJECT
+ *   GEMS_RESTORE             [IF-4] EMS To Bin 원복 요청
+ *   GEMS_REJECT              [IF-3] EMS 반려
+ * </pre>
+ */
+@Service
+public class TransferFollowUpService {
+
+    private static final Logger LOG = LoggerFactory.getLogger(TransferFollowUpService.class);
+
+    @Autowired
+    private TransferIfClient ifClient;
+
+    @Autowired
+    private TransferRepository repository;
+
+    @Autowired
+    private TransferStepSupport step;
+
+    /* =====================================================================
+     * 메인 프로세스
+     * ===================================================================== */
+    public Map<String, Object> runFollowUpProcess() {
+        Map<String, Object> summary = new LinkedHashMap<String, Object>();
+        for (String k : new String[] {"TOTAL", OUT_RESTORED, OUT_RESUME, OUT_REJECT,
+                OUT_DUPLICATE, OUT_HOLD, OUT_SKIP, OUT_ERROR, OUT_UNKNOWN}) {
+            summary.put(k, 0);
+        }
+
+        // [IF-5] 후속처리 대상 조회
+        List<Map<String, Object>> list = ifClient.getFollowUpTargets();
+        if (list == null || list.isEmpty()) {
+            LOG.debug("[FOLLOW-UP] 후속처리 대상 없음");
+            summary.put("RESULT", "NO_DATA");
+            return summary;
+        }
+        summary.put("TOTAL", list.size());
+
+        Set<String> seenKeys = new HashSet<String>();
+        for (Map<String, Object> item : list) {
+            String oid = str(item.get(PARTREQ_OID));
+            try {
+                increase(summary, processItem(item, oid, seenKeys));
+            } catch (Exception e) {
+                LOG.error("[FOLLOW-UP] 처리 오류 PARTREQ_OID={}", oid, e);
+                increase(summary, OUT_ERROR);
+            }
+        }
+
+        summary.put("RESULT", "DONE");
+        LOG.info("[FOLLOW-UP] 처리 결과 {}", summary);
+        return summary;
+    }
+
+    /** 후속처리 1건 : 처리유형 판단, 처리대상 확인 후 분기 */
+    private String processItem(Map<String, Object> item, String oid, Set<String> seenKeys) {
+        if (isBlank(oid)) {
+            throw new IllegalArgumentException("PARTREQ_OID 누락: " + item);
+        }
+
+        // 1> 처리유형 판단
+        String processType = classify(item);
+        if (processType == null) {
+            LOG.info("[FOLLOW-UP] 처리 대상 아님 (택배수량 0 아님, 반품수량 0) PARTREQ_OID={}", oid);
+            return OUT_SKIP;
+        }
+        if (!seenKeys.add(oid + "|" + processType)) {
+            LOG.warn("[FOLLOW-UP] 응답 내 중복 PARTREQ_OID={}, 유형={} -> 건너뜀", oid, processType);
+            return OUT_SKIP;
+        }
+
+        // 1> 처리대상 확인 : 중복, 처리중
+        Map<String, Object> prior = repository.selectPriorState(oid, processType);
+        String erpDoneProcessId = str(prior.get("ERP_DONE_PROCESS_ID"));
+        int erpPendingCnt     = toInt(prior.get("ERP_PENDING_CNT"));
+        int restoreDoneCnt    = toInt(prior.get("RESTORE_DONE_CNT"));
+        int restorePendingCnt = toInt(prior.get("RESTORE_PENDING_CNT"));
+        int rejectCnt         = toInt(prior.get("REJECT_CNT"));
+
+        if (restoreDoneCnt > 0 || rejectCnt > 0) {
+            LOG.info("[FOLLOW-UP] 이미 처리된 건 (원복 완료 또는 반려) PARTREQ_OID={}, 유형={}", oid, processType);
+            return OUT_DUPLICATE;
+        }
+        if (erpPendingCnt > 0 || restorePendingCnt > 0) {
+            LOG.warn("[FOLLOW-UP] 역이체/원복 처리중·결과미확인 이력 존재 -> 보류 (수동확인 필요) PARTREQ_OID={}, 유형={}",
+                    oid, processType);
+            return OUT_HOLD;
+        }
+        if (erpDoneProcessId != null) {
+            return resumeRestore(oid, processType, erpDoneProcessId);
+        }
+        return processNew(item, oid, processType);
+    }
+
+    /**
+     * 처리유형 판단.
+     * 택배 0개 : YE_DELIVERYQTY = 0 (값이 없으면 0 으로 보지 않는다)
+     * 반품     : YE_RTNQTY > 0
+     * 둘 다 해당하면 택배 0개(전량 역이체)를 우선한다.
+     */
+    static String classify(Map<String, Object> item) {
+        BigDecimal deliveryQty = toDecimalOrNull(item.get(YE_DELIVERYQTY));
+        if (deliveryQty != null && deliveryQty.signum() == 0) {
+            return PROCESS_TYPE_ZERO_DELIVERY;
+        }
+        BigDecimal returnQty = toDecimalOrNull(item.get(YE_RTNQTY));
+        if (returnQty != null && returnQty.signum() > 0) {
+            return PROCESS_TYPE_RETURN;
+        }
+        return null;
+    }
+
+    /** 신규 후속처리 : INTAKE -> ORIGINAL_TRANSFER_CHECK -> ERP_MAPPING -> ERP_TRANSFER(역이체) -> GEMS_RESTORE */
+    private String processNew(Map<String, Object> item, String oid, String processType) {
+        String followupId = repository.nextFollowupId();
+        Map<String, Object> ctx = step.newContext(oid, repository.nextProcessId(), processType, followupId);
+
+        /* ---------- INTAKE : STOCK_FU_FCT 적재 + STOCK_MAPPED_FCT 헤더 생성 ---------- */
+        // FK : STOCK_FU_FCT.PARTREQ_OID -> STOCK_NEW_FCT. 원이체가 없는 건도 반려 이력을 남기려고
+        //      STOCK_NEW_FCT 행이 없으면 키만으로 만든다 (있으면 그대로).
+        Map<String, Object> fuRow;
+        try {
+            fuRow = normalizeFu(item, followupId, processType);
+            repository.mergeNewKeyOnly(oid);
+            repository.insertFu(fuRow);
+            repository.insertMapped(ctx);
+        } catch (RuntimeException e) {
+            LOG.error("[FOLLOW-UP] INTAKE 실패 PARTREQ_OID={}", oid, e);
+            step.recordIntakeError(ctx, e);
+            return OUT_ERROR;
+        }
+        step.insertLog(ctx, STEP_INTAKE, STATUS_SUCCESS, null, null, null);
+
+        /* ---------- ORIGINAL_TRANSFER_CHECK : 원이체 존재여부 ---------- */
+        Long logId = step.insertLog(ctx, STEP_ORIGINAL_TRANSFER_CHECK, STATUS_IN_PROGRESS, null, null, null);
+        Map<String, Object> original = repository.selectOriginalTransfer(oid);
+        if (original == null) {
+            String reason = step.message(MSG_CD_ORIGINAL_NOT_FOUND, DEFAULT_MSG_ORIGINAL_NOT_FOUND);
+            step.updateLog(logId, STATUS_REJECTED, null, "ERP 이체 성공한 신규이체(NEW_TRANSFER) 이력 없음", reason);
+            return step.reject(ctx, reason);
+        }
+        step.updateLog(logId, STATUS_SUCCESS, null, "원이체 PROCESS_ID=" + original.get(PROCESS_ID), null);
+
+        /* ---------- ERP_MAPPING : From/To 역변환 + 역이체 수량 ---------- */
+        logId = step.insertLog(ctx, STEP_ERP_MAPPING, STATUS_IN_PROGRESS, null, null, null);
+        Map<String, Object> reverse;
+        try {
+            reverse = buildReverseMapped(ctx, original, fuRow, processType);
+            repository.updateMapped(reverse);
+        } catch (RuntimeException e) {
+            LOG.error("[FOLLOW-UP] 역이체 변환 실패 PARTREQ_OID={}", oid, e);
+            String reason = step.message(MSG_CD_MAPPING_FAIL, DEFAULT_MSG_MAPPING_FAIL);
+            step.updateLog(logId, STATUS_REJECTED, null, e.getMessage(), reason);
+            return step.reject(ctx, reason);
+        }
+        step.updateLog(logId, STATUS_SUCCESS, null,
+                "역이체 " + reverse.get(PI_FWER) + "/" + reverse.get(PI_FLGO) + " -> "
+                        + reverse.get(PI_TWER) + "/" + reverse.get(PI_TLGO)
+                        + ", 수량=" + plain(toDecimal(reverse.get(PI_MENGE))), null);
+
+        /* ---------- ERP_TRANSFER : [IF-6] ERP 역이체 요청 ---------- */
+        final Map<String, Object> erpRequest = TransferAgentService.toErpRequest(reverse);
+        Map<String, Object> erpResult = step.runExternalStep(ctx, STEP_ERP_TRANSFER, null,
+                new TransferStepSupport.IfCall() {
+                    public Map<String, Object> call() {
+                        return ifClient.sendTransferToErp(erpRequest);
+                    }
+                });
+        if (!STATUS_SUCCESS.equals(erpResult.get(STATUS_CD))) {
+            // 6> 역이체 실패 응답 -> 반려 (응답 메시지, 없으면 메시지 마스터 문구)
+            //    연결 실패 : ERROR (다음 실행 때 재처리), 응답 타임아웃 : UNKNOWN (보류)
+            return step.rejectOnStepFailure(ctx, erpResult, MSG_CD_REVERSE_FAIL, DEFAULT_MSG_REVERSE_FAIL);
+        }
+
+        /* ---------- GEMS_RESTORE : [IF-4] EMS To Bin 원복 ---------- */
+        return restore(ctx, oid, toDecimal(reverse.get(PI_MENGE)), OUT_RESTORED);
+    }
+
+    /** ERP 역이체는 끝났는데 To Bin 원복이 실패했던 건 : 같은 PROCESS_ID 로 원복만 재시도 */
+    private String resumeRestore(String oid, String processType, String processId) {
+        Map<String, Object> mapped = repository.selectMappedByProcessId(processId);
+        Map<String, Object> ctx = step.newContext(oid, processId, processType,
+                mapped == null ? null : str(mapped.get(FOLLOWUP_ID)));
+        if (mapped == null) {
+            LOG.error("[FOLLOW-UP] 원복 재시도 불가 - 변환 데이터 없음 PROCESS_ID={}", processId);
+            return OUT_ERROR;
+        }
+        LOG.info("[FOLLOW-UP] To Bin 원복 재시도 PARTREQ_OID={}, PROCESS_ID={}", oid, processId);
+        return restore(ctx, oid, toDecimal(mapped.get(PI_MENGE)), OUT_RESUME);
+    }
+
+    /**
+     * GEMS_RESTORE : [IF-4] To Bin 원복 요청.
+     * 원이체 STOCK_NEW_FCT 값에 역이체 수량과 '변경한 To Bin'(세 번째 자리 8) 을 담아 보낸다.
+     * 원복 실패는 반려하지 않는다 (ERP 역이체가 이미 끝났으므로) -> 다음 실행 때 원복만 재시도.
+     */
+    private String restore(Map<String, Object> ctx, String oid, BigDecimal qty, String successOutcome) {
+        Map<String, Object> newRow = repository.selectNewByOid(oid);
+        String changedBin;
+        try {
+            if (newRow == null) {
+                throw new IllegalArgumentException("STOCK_NEW_FCT 원이체 데이터 없음");
+            }
+            changedBin = TransferStepSupport.toApprovalBin(str(newRow.get(TO_BIN)));
+        } catch (IllegalArgumentException e) {
+            step.insertLog(ctx, STEP_GEMS_RESTORE, STATUS_ERROR, null, e.getMessage(), null);
+            return OUT_ERROR;
+        }
+        final Map<String, Object> req = TransferStepSupport.buildBinRequest(newRow, qty, changedBin);
+        Map<String, Object> res = step.runExternalStep(ctx, STEP_GEMS_RESTORE, null,
+                new TransferStepSupport.IfCall() {
+                    public Map<String, Object> call() {
+                        return ifClient.restoreToBin(req);
+                    }
+                });
+        return TransferStepSupport.outcome(res, successOutcome);
+    }
+
+    /* =====================================================================
+     * 역이체 변환
+     * ===================================================================== */
+
+    /**
+     * 원이체 STOCK_MAPPED_FCT(ERP 에 실제로 보낸 값)를 기준으로 역이체 요청을 만든다.
+     * <ul>
+     *   <li>From/To 역변환 : PI_FWER <-> PI_TWER, PI_FLGO <-> PI_TLGO</li>
+     *   <li>역이체 수량    : 택배 0개 = 원이체 수량 전량, 반품 = YE_RTNQTY</li>
+     *   <li>나머지 필드(PI_MATNR, PI_BWTAR 등)는 원이체 값 그대로</li>
+     * </ul>
+     * 수량이 0 이하이거나 원이체 수량보다 크면, 또는 필수값이 없으면 예외 -> 반려.
+     */
+    private static Map<String, Object> buildReverseMapped(Map<String, Object> ctx, Map<String, Object> original,
+                                                          Map<String, Object> fuRow, String processType) {
+        Map<String, Object> mapped = new LinkedHashMap<String, Object>();
+        for (String k : ERP_REQUEST_FIELDS) {
+            mapped.put(k, original.get(k));
+        }
+        mapped.put(PROCESS_ID, ctx.get(PROCESS_ID));
+        mapped.put(PARTREQ_OID, ctx.get(PARTREQ_OID));
+
+        // From/To 역변환
+        mapped.put(PI_FWER, original.get(PI_TWER));
+        mapped.put(PI_FLGO, original.get(PI_TLGO));
+        mapped.put(PI_TWER, original.get(PI_FWER));
+        mapped.put(PI_TLGO, original.get(PI_FLGO));
+
+        // 역이체 수량
+        BigDecimal originalQty = toDecimal(original.get(PI_MENGE));
+        BigDecimal reverseQty = PROCESS_TYPE_ZERO_DELIVERY.equals(processType)
+                ? originalQty
+                : toDecimal(fuRow.get(YE_RTNQTY));
+        if (reverseQty.signum() <= 0) {
+            throw new IllegalStateException("역이체 수량 오류: " + plain(reverseQty));
+        }
+        if (reverseQty.compareTo(originalQty) > 0) {
+            throw new IllegalStateException("역이체 수량(" + plain(reverseQty) + ")이 원이체 수량("
+                    + plain(originalQty) + ")보다 큼");
+        }
+        mapped.put(PI_MENGE, reverseQty);
+
+        TransferAgentService.checkErpRequired(mapped);
+        return mapped;
+    }
+
+    /** STOCK_FU_FCT 적재용 : Number 컬럼 BigDecimal 변환 + 후속처리 키 */
+    private static Map<String, Object> normalizeFu(Map<String, Object> item, String followupId, String processType) {
+        Map<String, Object> fuRow = new HashMap<String, Object>(item);
+        for (String k : FU_NUMBER_FIELDS) {
+            fuRow.put(k, toDecimalOrNull(item.get(k)));
+        }
+        fuRow.put(FOLLOWUP_ID, followupId);
+        fuRow.put(PROCESS_TYPE_CD, processType);
+        return fuRow;
+    }
+}
