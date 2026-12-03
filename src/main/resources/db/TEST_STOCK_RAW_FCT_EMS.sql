@@ -1,1 +1,0 @@
--- 이 파일은 TEST_STOCK_NEW_FCT_EMS.sql 로 대체되었습니다. 삭제해도 됩니다.
