@@ -104,6 +104,8 @@ CREATE TABLE STOCK_MAPPED_FCT (
     PARTREQ_OID          VARCHAR2(50)   NOT NULL,  -- EMS 식별키
     FOLLOWUP_ID          VARCHAR2(50),             -- 후속처리 식별키 (후속처리 건만)
     PROCESS_TYPE_CD      VARCHAR2(20)   NOT NULL,  -- 처리유형 코드 (NEW_TRANSFER / RETURN / ZERO_DELIVERY)
+    FROM_SITEID_NM       VARCHAR2(30),             -- FROM 사업장명
+    FROM_SITEID          VARCHAR2(30),             -- FROM 사업장
     PI_FWER              VARCHAR2(10),             -- From Plant
     PI_FLGO              VARCHAR2(10),             -- From Storage Location
     PI_TWER              VARCHAR2(10),             -- To Plant
@@ -122,6 +124,8 @@ CREATE TABLE STOCK_MAPPED_FCT (
 );
 CREATE INDEX IX_STOCK_MAPPED_FCT_01 ON STOCK_MAPPED_FCT (PARTREQ_OID);
 CREATE INDEX IX_STOCK_MAPPED_FCT_02 ON STOCK_MAPPED_FCT (FOLLOWUP_ID);
+-- 기존 DB 변경 : ALTER TABLE STOCK_MAPPED_FCT ADD (FROM_SITEID_NM VARCHAR2(30), FROM_SITEID VARCHAR2(30));
+--   (ALTER 로는 컬럼 위치를 지정할 수 없어 맨 뒤에 추가됨. 순서가 중요하면 테이블 재생성)
 
 -- 4. STOCK_PROCESS_FCT 재고이체 상태 이력 테이블
 --    (PE_EXPPURCHASEORDER 삭제)
@@ -133,10 +137,10 @@ CREATE TABLE STOCK_PROCESS_FCT (
     PROCESS_TYPE_CD      VARCHAR2(20)   NOT NULL,  -- NEW_TRANSFER / RETURN / ZERO_DELIVERY
     STEP_CD              VARCHAR2(30)   NOT NULL,  -- INTAKE / STOCK_MAPPING / ERP_MAPPING / ERP_TRANSFER / GEMS_APPROVAL
                                                    -- ORIGINAL_TRANSFER_CHECK / GEMS_RESTORE / GEMS_REJECT
-    STATUS_CD            VARCHAR2(20)   NOT NULL,  -- RECEIVED / IN_PROGRESS / SUCCESS / REJECTED / ERROR / UNKNOWN / ERROR_CONFIRMED
+    STATUS_CD            VARCHAR2(20)   NOT NULL,  -- IN_PROGRESS / SUCCESS / REJECTED / ERROR / UNKNOWN / ERROR_CONFIRMED
     RESULT_CD            VARCHAR2(50),             -- 외부 응답코드
     RESULT_MSG           VARCHAR2(4000),           -- 외부 응답메시지
-    GEMS_REQ_REASON      VARCHAR2(4000),           -- EMS 전송 반려사유
+    GEMS_REQ_REASON      VARCHAR2(4000),           -- EMS 전송 사유 (EMS 반려 요청 GEMS_REJECT, 후속처리 원복 GEMS_RESTORE 일 때만 저장)
     CREATE_DT            DATE DEFAULT SYSDATE,
     ETL_DT               DATE DEFAULT SYSDATE,
     CONSTRAINT PK_STOCK_PROCESS_FCT PRIMARY KEY (LOG_ID),

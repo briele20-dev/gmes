@@ -204,7 +204,7 @@ public class TransferFollowUpService {
         Map<String, Object> original = repository.selectOriginalTransfer(oid);
         if (original == null) {
             String reason = step.message(MSG_CD_ORIGINAL_NOT_FOUND, DEFAULT_MSG_ORIGINAL_NOT_FOUND);
-            step.updateLog(logId, STATUS_REJECTED, null, "ERP 이체 성공한 신규이체(NEW_TRANSFER) 이력 없음", reason);
+            step.updateLog(logId, STATUS_REJECTED, null, "ERP 이체 성공한 신규이체(NEW_TRANSFER) 이력 없음 (" + reason + ")", null);
             return step.reject(ctx, reason);
         }
         step.updateLog(logId, STATUS_SUCCESS, null, "원이체 PROCESS_ID=" + original.get(PROCESS_ID), null);
@@ -218,7 +218,7 @@ public class TransferFollowUpService {
         } catch (RuntimeException e) {
             LOG.error("[FOLLOW-UP] 역이체 변환 실패 PARTREQ_OID={}", oid, e);
             String reason = step.message(MSG_CD_MAPPING_FAIL, DEFAULT_MSG_MAPPING_FAIL);
-            step.updateLog(logId, STATUS_REJECTED, null, e.getMessage(), reason);
+            step.updateLog(logId, STATUS_REJECTED, null, e.getMessage(), null);
             return step.reject(ctx, reason);
         }
         step.updateLog(logId, STATUS_SUCCESS, null,
@@ -310,7 +310,10 @@ public class TransferFollowUpService {
             return OUT_ERROR;
         }
         final Map<String, Object> req = TransferStepSupport.buildBinRequest(newRow, qty, changedBin);
-        Map<String, Object> res = step.runExternalStep(ctx, STEP_GEMS_RESTORE, null,
+        // GEMS_REQ_REASON : 원복 사유 (반품 / 택배수량 0개 처리에 따른 원복)
+        String restoreReason = PROCESS_TYPE_ZERO_DELIVERY.equals(ctx.get(PROCESS_TYPE_CD))
+                ? "택배수량 0개 처리에 따른 To Bin 원복" : "반품 처리에 따른 To Bin 원복";
+        Map<String, Object> res = step.runExternalStep(ctx, STEP_GEMS_RESTORE, restoreReason,
                 new TransferStepSupport.IfCall() {
                     public Map<String, Object> call() {
                         return ifClient.restoreToBin(req);

@@ -84,7 +84,8 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 
 - FK 때문에 입력 순서는 `STOCK_NEW_FCT` → `STOCK_MAPPED_FCT` 헤더 → `STOCK_PROCESS_FCT` 입니다.
 - `STOCK_MAPPED_FCT`는 처리(PROCESS_ID)를 시작할 때 헤더 행(PROCESS_ID, PARTREQ_OID)을 먼저 만들고, ERP_MAPPING 단계에서 PI_* 컬럼을 채웁니다.
-- `STOCK_MAPPED_FCT`의 컬럼 순서는 PROCESS_ID, PARTREQ_OID, FOLLOWUP_ID, PROCESS_TYPE_CD, PI_* 입니다.
+- `STOCK_MAPPED_FCT`의 컬럼 순서는 PROCESS_ID, PARTREQ_OID, FOLLOWUP_ID, PROCESS_TYPE_CD, FROM_SITEID_NM(FROM 사업장명), FROM_SITEID(FROM 사업장), PI_* 입니다.
+- `FROM_SITEID_NM`, `FROM_SITEID`는 컬럼만 추가했고 아직 값을 채우지 않습니다 (채울 원천 필드 미정).
 - `STOCK_CODE_MAP_MST`는 CREATE_DT/ETL_DT 대신 REGR_ID, REG_DTTM, MODR_ID, MOD_DTTM 을 씁니다(마스터 등록자와 수정자 관리용, Agent는 읽기만 합니다).
 - 1번 IF 응답 필드는 `STOCK_NEW_FCT` 컬럼과 같습니다(`PROCESS_TYPE_CD`는 Agent가 `NEW_TRANSFER`로 채웁니다).
 
@@ -122,7 +123,6 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 
 | 코드 | 의미 |
 |---|---|
-| RECEIVED | 접수 |
 | IN_PROGRESS | 처리중 |
 | SUCCESS | 성공 |
 | REJECTED | 반려 |
@@ -233,7 +233,9 @@ ERP에는 `ERP_REQUEST_FIELDS`에 정의한 `PARTREQ_OID`와 PI_* 필드 10개�
 | 요청 후 응답 대기 중 타임아웃 (상대 처리 여부를 모름) | UNKNOWN | 아니요 (다음 배치 때 재시도) |
 
 - 응답의 `RESULT_CD`, `RESULT_MSG`를 이력에 저장합니다.
-- 반려 단계에서는 EMS로 보낸 반려사유를 `GEMS_REQ_REASON`에 저장합니다.
+- `GEMS_REQ_REASON`은 EMS로 사유를 보내는 두 경우에만 저장합니다. 그 외 단계에서는 비워 둡니다.
+  1. EMS 반려 요청(`GEMS_REJECT`): 반려사유
+  2. 후속처리 원복(`GEMS_RESTORE`): 원복 사유 ("반품 처리에 따른 To Bin 원복" / "택배수량 0개 처리에 따른 To Bin 원복")
 - 상태 갱신 자체가 실패하면 `IN_PROGRESS`가 남습니다. ERP_TRANSFER, GEMS_RESTORE라면 다음 실행 때 보류 대상이 되므로 이중 처리를 막을 수 있습니다.
 
 **재시도 규칙 (IF 응답 오류, 타임아웃)**
@@ -255,8 +257,7 @@ ERP에는 `ERP_REQUEST_FIELDS`에 정의한 `PARTREQ_OID`와 PI_* 필드 10개�
 ERP 이체(신규이체)와 ERP 역이체(후속처리)가 위 표의 "반려 대상"으로 실패하면 다음 순서로 반려합니다.
 
 1. 반려사유를 정합니다. 응답 메시지(`RESULT_MSG`)가 있으면 그 메시지를 쓰고, 없으면 `STOCK_MSG_MAP_MST` 문구(ERP_FAIL / REVERSE_FAIL)를 씁니다.
-2. 실패한 단계의 `STOCK_PROCESS_FCT` 이력 행에 반려사유(`GEMS_REQ_REASON`)를 갱신합니다.
-3. 3번 IF로 EMS 반려사유 필드(`TRANS_REJT_REASON`)에 반려사유를 담아 반려를 요청합니다(`GEMS_REJECT` 이력).
+2. 3번 IF로 EMS 반려사유 필드(`TRANS_REJT_REASON`)에 반려사유를 담아 반려를 요청합니다(`GEMS_REJECT` 이력에만 `GEMS_REQ_REASON`을 저장합니다. 실패한 ERP 단계 이력에는 응답 메시지가 `RESULT_MSG`로 남아 있습니다).
 
 가용재고 부족 등 처리 과정에서 생긴 반려도 같은 3번 IF로 반려사유 필드에 담아 보냅니다.
 
