@@ -84,7 +84,8 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 
 - FK 때문에 입력 순서는 `STOCK_NEW_FCT` → `STOCK_MAPPED_FCT` 헤더 → `STOCK_PROCESS_FCT` 입니다.
 - `STOCK_MAPPED_FCT`는 처리(PROCESS_ID)를 시작할 때 헤더 행(PROCESS_ID, PARTREQ_OID)을 먼저 만들고, ERP_MAPPING 단계에서 PI_* 컬럼을 채웁니다.
-- `STOCK_MAPPED_FCT`의 컬럼 순서는 PROCESS_ID, PARTREQ_OID, FOLLOWUP_ID, PROCESS_TYPE_CD, PI_* 입니다.
+- `STOCK_MAPPED_FCT`의 컬럼 순서는 PROCESS_ID, PARTREQ_OID, FOLLOWUP_ID, PROCESS_TYPE_CD, FROM_SITEID_NM(FROM 사업장명), FROM_SITEID(FROM 사업장), PI_* 입니다.
+- `FROM_SITEID_NM`, `FROM_SITEID`는 컬럼만 추가했고 아직 값을 채우지 않습니다 (채울 원천 필드 미정).
 - `STOCK_CODE_MAP_MST`는 CREATE_DT/ETL_DT 대신 REGR_ID, REG_DTTM, MODR_ID, MOD_DTTM 을 씁니다(마스터 등록자와 수정자 관리용, Agent는 읽기만 합니다).
 - 1번 IF 응답 필드는 `STOCK_NEW_FCT` 컬럼과 같습니다(`PROCESS_TYPE_CD`는 Agent가 `NEW_TRANSFER`로 채웁니다).
 
