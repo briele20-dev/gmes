@@ -15,10 +15,10 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/bp/pur/transfer")
-public class TransferAgentController {
+public class TransferController {
 
     @Autowired
-    private TransferAgentService transferAgentService;
+    private TransferService transferService;
 
     @Autowired
     private TransferFollowUpService followUpService;
@@ -27,7 +27,7 @@ public class TransferAgentController {
     @RequestMapping(value = "/run", method = RequestMethod.POST)
     @ResponseBody
     public Map<String, Object> run() {
-        return transferAgentService.runTransferProcess();
+        return transferService.runTransferProcess();
     }
 
     /** 후속처리(반품, 택배 0건) : 5번 IF 조회 ~ 6번 IF 역이체, 4번 IF To Bin 원복 1회 실행 */

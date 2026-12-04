@@ -18,12 +18,12 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | `src/main/java/.../transfer/TransferConst.java` | 테이블 컬럼명(Map 키), 처리유형·단계·상태 코드값 |
 | `src/main/java/.../transfer/TransferIfClient.java` | EMS(1~5번 IF), ERP(6번 IF) 호출 클라이언트 |
 | `src/main/java/.../transfer/TransferRepository.java` | DB 접근 (MyBatis `SqlSession`) |
-| `src/main/java/.../transfer/TransferAgentService.java` | 신규이체 프로세스 `runTransferProcess()` |
+| `src/main/java/.../transfer/TransferService.java` | 신규이체 프로세스 `runTransferProcess()` |
 | `src/main/java/.../transfer/TransferFollowUpService.java` | 후속처리(반품, 택배 0건) 프로세스 `runFollowUpProcess()` |
 | `src/main/java/.../transfer/TransferStepSupport.java` | 두 프로세스 공통: 외부 IF 단계 실행, 상태 이력, 반려 규칙, To Bin 요청 구성 |
 | `src/main/java/.../transfer/TransferUtils.java` | Map 값 변환 유틸 |
 | `src/main/java/.../transfer/TransferAgentScheduler.java` | 후속처리 1분 주기 실행 |
-| `src/main/java/.../transfer/TransferAgentController.java` | 수동 실행용 REST 엔드포인트 |
+| `src/main/java/.../transfer/TransferController.java` | 수동 실행용 REST 엔드포인트 |
 | `src/main/resources/sqlmap/bp/pur/transfer/transfer-agent.xml` | MyBatis SQL 매퍼 |
 | `src/main/resources/db/STOCK_TRANSFER_DDL.sql` | 테이블 7개, 시퀀스 3개, PK/FK, 기준 데이터 예시 |
 | `src/main/resources/config/transfer-if.properties` | EMS/ERP URL, ERP 기본값 설정 |
