@@ -45,9 +45,9 @@ import static pur.transfer.TransferUtils.*;
  * 외부 호출이 섞여 있으므로 @Transactional 로 묶지 않는다 (이력이 즉시 커밋되어야 함).
  */
 @Service
-public class TransferAgentService {
+public class TransferService {
 
-    private static final Logger LOG = LoggerFactory.getLogger(TransferAgentService.class);
+    private static final Logger LOG = LoggerFactory.getLogger(TransferService.class);
 
     @Autowired
     private TransferIfClient ifClient;

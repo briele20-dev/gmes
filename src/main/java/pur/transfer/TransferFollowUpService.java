@@ -227,7 +227,7 @@ public class TransferFollowUpService {
                         + ", 수량=" + plain(toDecimal(reverse.get(PI_MENGE))), null);
 
         /* ---------- ERP_TRANSFER : [IF-6] ERP 역이체 요청 ---------- */
-        final Map<String, Object> erpRequest = TransferAgentService.toErpRequest(reverse);
+        final Map<String, Object> erpRequest = TransferService.toErpRequest(reverse);
         Map<String, Object> erpResult = step.runExternalStep(ctx, STEP_ERP_TRANSFER, null,
                 new TransferStepSupport.IfCall() {
                     public Map<String, Object> call() {
@@ -266,7 +266,7 @@ public class TransferFollowUpService {
             step.insertLog(ctx, STEP_ERP_TRANSFER, STATUS_ERROR_CONFIRMED, null, "STOCK_MAPPED_FCT 데이터 없음", null);
             return OUT_CONFIRMED;
         }
-        final Map<String, Object> erpRequest = TransferAgentService.toErpRequest(mapped);
+        final Map<String, Object> erpRequest = TransferService.toErpRequest(mapped);
         Map<String, Object> erpResult = step.runExternalStep(ctx, STEP_ERP_TRANSFER, null,
                 new TransferStepSupport.IfCall() {
                     public Map<String, Object> call() {
@@ -361,7 +361,7 @@ public class TransferFollowUpService {
         }
         mapped.put(PI_MENGE, reverseQty);
 
-        TransferAgentService.checkErpRequired(mapped);
+        TransferService.checkErpRequired(mapped);
         return mapped;
     }
 
