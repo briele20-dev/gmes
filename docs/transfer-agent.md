@@ -387,17 +387,28 @@ Oracle은 null 값을 바인딩할 때 타입을 지정하지 않으면 오류�
 | `POST /bp/pur/transfer/follow-up/run` | 후속처리 프로세스 1회 실행 |
 | `GET/POST /bp/pur/transfer/follow-up` | 5번 IF 후속처리 대상 조회만 (처리하지 않음) |
 
+**이체요청(신규이체) 스케줄** (`transfer-if.properties`)
+
+| 설정 | 기본값 | 설명 |
+|---|---|---|
+| `transfer.request.schedule.enabled` | false (비활성화) | 스케줄 사용 여부. true 로 바꿔야 켜짐. 미설정이어도 false |
+| `transfer.request.schedule.fixed-delay-ms` | 1800000 (30분) | 이전 실행 종료 후 다음 실행까지 간격 |
+| `transfer.request.schedule.initial-delay-ms` | 1800000 (30분) | 기동 후 첫 실행까지 대기 |
+
+켜면 `runTransferProcess`(1번 IF 조회 후 건별 처리)를 주기마다 실행합니다. 실패한 ERP 이체와 EMS 반려의 재시도(5.5)도 이 주기마다 한 번씩 일어납니다.
+
 **후속처리 스케줄** (`transfer-if.properties`)
 
 | 설정 | 기본값 | 설명 |
 |---|---|---|
-| `transfer.followup.schedule.enabled` | 코드 기본값 false, 예제 설정 true | 스케줄 사용 여부 |
+| `transfer.followup.schedule.enabled` | false (비활성화) | 스케줄 사용 여부. true 로 바꿔야 켜짐. 미설정이어도 false |
 | `transfer.followup.schedule.fixed-delay-ms` | 60000 | 이전 실행 종료 후 다음 실행까지 간격 |
 | `transfer.followup.schedule.initial-delay-ms` | 60000 | 기동 후 첫 실행까지 대기 |
 
 - 여러 서버에서 동시에 켜면 같은 건을 중복 처리할 수 있으므로 한 서버에서만 켭니다.
 - `TransferAgentScheduler`에 `@EnableScheduling`을 붙여 두었습니다. 프로젝트 설정에 이미 있으면 지워도 됩니다.
-- 신규이체(`runTransferProcess`)는 스케줄 없이 수동 실행입니다.
+- 신규이체(`runTransferProcess`)는 기본적으로 수동 실행(`POST`)입니다. 위 이체요청 스케줄을 켜면 주기 실행도 됩니다.
+- 두 스케줄은 Spring 기본 스케줄러(스레드 1개)에서 번갈아 실행되므로 동시에 겹치지 않습니다.
 
 ---
 
