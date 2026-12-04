@@ -126,7 +126,6 @@ public final class TransferConst {
     public static final String STEP_GEMS_REJECT             = "GEMS_REJECT";             // EMS 반려
 
     /* ----- STATUS_CD 처리상태 ----- */
-    public static final String STATUS_RECEIVED    = "RECEIVED";    // 접수
     public static final String STATUS_IN_PROGRESS = "IN_PROGRESS"; // 처리중
     public static final String STATUS_SUCCESS     = "SUCCESS";     // 성공
     public static final String STATUS_REJECTED    = "REJECTED";    // 반려

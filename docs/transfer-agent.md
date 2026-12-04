@@ -122,7 +122,6 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 
 | 코드 | 의미 |
 |---|---|
-| RECEIVED | 접수 |
 | IN_PROGRESS | 처리중 |
 | SUCCESS | 성공 |
 | REJECTED | 반려 |
