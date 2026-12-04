@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 /**
  * 재고이체 Agent 스케줄.
  *
- * IF-01 이체요청(신규이체) : 기본 1분 주기, 기본값 비활성화.
+ * IF-01 이체요청(신규이체) : 기본 30분 주기, 기본값 비활성화.
  * IF-05 후속처리(반품, 택배 0건) : 기본 1분 주기, 기본값 비활성화.
  * 두 스케줄 모두 transfer.*.schedule.enabled=true 로 바꿔야 실행된다.
  * fixedDelay 라서 이전 실행이 끝난 뒤 1분 후에 다음 실행이 시작된다 (같은 서버 안에서는 겹치지 않음).
@@ -37,8 +37,8 @@ public class TransferAgentScheduler {
     @Value("${transfer.followup.schedule.enabled:false}")
     private boolean followUpEnabled;
 
-    @Scheduled(fixedDelayString = "${transfer.request.schedule.fixed-delay-ms:60000}",
-               initialDelayString = "${transfer.request.schedule.initial-delay-ms:60000}")
+    @Scheduled(fixedDelayString = "${transfer.request.schedule.fixed-delay-ms:1800000}",
+               initialDelayString = "${transfer.request.schedule.initial-delay-ms:1800000}")
     public void runTransferRequest() {
         if (!requestEnabled) {
             return;
