@@ -391,7 +391,7 @@ Oracle은 null 값을 바인딩할 때 타입을 지정하지 않으면 오류�
 
 | 설정 | 기본값 | 설명 |
 |---|---|---|
-| `transfer.followup.schedule.enabled` | 코드 기본값 false, 예제 설정 true | 스케줄 사용 여부 |
+| `transfer.followup.schedule.enabled` | false (비활성화) | 스케줄 사용 여부. true 로 바꿔야 켜짐. 미설정이어도 false |
 | `transfer.followup.schedule.fixed-delay-ms` | 60000 | 이전 실행 종료 후 다음 실행까지 간격 |
 | `transfer.followup.schedule.initial-delay-ms` | 60000 | 기동 후 첫 실행까지 대기 |
 
