@@ -140,7 +140,7 @@ CREATE TABLE STOCK_PROCESS_FCT (
     STATUS_CD            VARCHAR2(20)   NOT NULL,  -- IN_PROGRESS / SUCCESS / REJECTED / ERROR / UNKNOWN / ERROR_CONFIRMED
     RESULT_CD            VARCHAR2(50),             -- 외부 응답코드
     RESULT_MSG           VARCHAR2(4000),           -- 외부 응답메시지
-    GEMS_REQ_REASON      VARCHAR2(4000),           -- EMS 전송 반려사유
+    GEMS_REQ_REASON      VARCHAR2(4000),           -- EMS 전송 사유 (EMS 반려 요청 GEMS_REJECT, 후속처리 원복 GEMS_RESTORE 일 때만 저장)
     CREATE_DT            DATE DEFAULT SYSDATE,
     ETL_DT               DATE DEFAULT SYSDATE,
     CONSTRAINT PK_STOCK_PROCESS_FCT PRIMARY KEY (LOG_ID),

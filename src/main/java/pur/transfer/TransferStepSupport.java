@@ -242,11 +242,7 @@ public class TransferStepSupport {
         String resultMsg = str(stepResult.get(RESULT_MSG));
         String reason = isBlank(resultMsg) ? message(msgCd, defaultMsg) : resultMsg;
 
-        // 실패한 단계 이력에 반려사유 기록 (상태/응답값은 그대로)
-        Object logId = stepResult.get(LOG_ID);
-        if (logId != null) {
-            updateLog(Long.valueOf(logId.toString()), status, str(stepResult.get(RESULT_CD)), resultMsg, reason);
-        }
+        // 반려사유(GEMS_REQ_REASON)는 EMS 로 보내는 GEMS_REJECT 단계 이력에만 저장한다
         return reject(ctx, reason);
     }
 

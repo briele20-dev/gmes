@@ -156,7 +156,7 @@ public class TransferService {
             Map<String, Object> ctx = newContext(oid, repository.nextProcessId());
             repository.insertMapped(ctx);   // STOCK_PROCESS_FCT FK 부모 행
             String reason = step.message(MSG_CD_DUPLICATE, DEFAULT_MSG_DUPLICATE);
-            step.insertLog(ctx, STEP_INTAKE, STATUS_REJECTED, null, reason, reason);
+            step.insertLog(ctx, STEP_INTAKE, STATUS_REJECTED, null, reason, null);
             String out = step.reject(ctx, reason);
             return OUT_REJECT.equals(out) ? OUT_DUPLICATE : out;
         }
@@ -266,7 +266,7 @@ public class TransferService {
     private String rejectAtStep(Map<String, Object> ctx, Long logId, String stockMsg,
                                 String msgCd, String defaultMsg) {
         String reason = step.message(msgCd, defaultMsg);
-        step.updateLog(logId, STATUS_REJECTED, null, stockMsg, reason);
+        step.updateLog(logId, STATUS_REJECTED, null, stockMsg, null);
         return step.reject(ctx, reason);
     }
 
