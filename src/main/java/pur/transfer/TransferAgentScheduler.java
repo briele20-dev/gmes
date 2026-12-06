@@ -38,7 +38,7 @@ public class TransferAgentScheduler {
     private boolean followUpEnabled;
 
     @Scheduled(fixedDelayString = "${transfer.request.schedule.fixed-delay-ms:1800000}",
-               initialDelayString = "${transfer.request.schedule.initial-delay-ms:1800000}")
+               initialDelayString = "${transfer.request.schedule.initial-delay-ms:5000}")
     public void runTransferRequest() {
         if (!requestEnabled) {
             return;
@@ -52,7 +52,7 @@ public class TransferAgentScheduler {
     }
 
     @Scheduled(fixedDelayString = "${transfer.followup.schedule.fixed-delay-ms:60000}",
-               initialDelayString = "${transfer.followup.schedule.initial-delay-ms:60000}")
+               initialDelayString = "${transfer.followup.schedule.initial-delay-ms:5000}")
     public void runFollowUp() {
         if (!followUpEnabled) {
             return;
