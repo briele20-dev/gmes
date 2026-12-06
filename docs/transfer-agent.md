@@ -393,7 +393,7 @@ Oracle은 null 값을 바인딩할 때 타입을 지정하지 않으면 오류�
 |---|---|---|
 | `transfer.request.schedule.enabled` | false (비활성화) | 스케줄 사용 여부. true 로 바꿔야 켜짐. 미설정이어도 false |
 | `transfer.request.schedule.fixed-delay-ms` | 1800000 (30분) | 이전 실행 종료 후 다음 실행까지 간격 |
-| `transfer.request.schedule.initial-delay-ms` | 1800000 (30분) | 기동 후 첫 실행까지 대기 |
+| `transfer.request.schedule.initial-delay-ms` | 5000 (5초) | 기동 후 첫 실행까지 대기 |
 
 켜면 `runTransferProcess`(1번 IF 조회 후 건별 처리)를 주기마다 실행합니다. 실패한 ERP 이체와 EMS 반려의 재시도(5.5)도 이 주기마다 한 번씩 일어납니다.
 
@@ -403,7 +403,7 @@ Oracle은 null 값을 바인딩할 때 타입을 지정하지 않으면 오류�
 |---|---|---|
 | `transfer.followup.schedule.enabled` | false (비활성화) | 스케줄 사용 여부. true 로 바꿔야 켜짐. 미설정이어도 false |
 | `transfer.followup.schedule.fixed-delay-ms` | 60000 | 이전 실행 종료 후 다음 실행까지 간격 |
-| `transfer.followup.schedule.initial-delay-ms` | 60000 | 기동 후 첫 실행까지 대기 |
+| `transfer.followup.schedule.initial-delay-ms` | 5000 (5초) | 기동 후 첫 실행까지 대기 |
 
 - 여러 서버에서 동시에 켜면 같은 건을 중복 처리할 수 있으므로 한 서버에서만 켭니다.
 - `TransferAgentScheduler`에 `@EnableScheduling`을 붙여 두었습니다. 프로젝트 설정에 이미 있으면 지워도 됩니다.
