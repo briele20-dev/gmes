@@ -108,7 +108,10 @@ public final class TransferConst {
     public static final String STATUS_CD           = "STATUS_CD";
     public static final String RESULT_CD           = "RESULT_CD";           // 외부 응답코드
     public static final String RESULT_MSG          = "RESULT_MSG";          // 외부 응답메시지
-    public static final String GEMS_REQ_REASON     = "GEMS_REQ_REASON";     // EMS 전송 반려사유
+    public static final String AGENT_REJT_REASON   = "AGENT_REJT_REASON";   // Agent 작성 반려사유 (STATUS_CD=REJECTED 이력만)
+    public static final String EXEC_TYPE_CD        = "EXEC_TYPE_CD";        // 실행 유형 (BATCH / MANUAL)
+    public static final String EXEC_TYPE_BATCH     = "BATCH";               // 배치(스케줄) 실행
+    public static final String EXEC_TYPE_MANUAL    = "MANUAL";              // 즉시 실행 (챗봇 등 수동 요청)
 
     /* ----- PROCESS_TYPE_CD 처리유형 ----- */
     public static final String PROCESS_TYPE_NEW_TRANSFER  = "NEW_TRANSFER";  // 신규이체

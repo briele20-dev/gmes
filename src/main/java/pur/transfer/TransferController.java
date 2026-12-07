@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 재고 이체 Agent 수동 실행/조회 엔드포인트.
- * 후속처리는 TransferAgentScheduler 가 1분 주기로 실행한다.
+ * 후속처리는 TransferScheduler 가 1분 주기로 실행한다.
  */
 @RestController
 @RequestMapping("/bp/pur/transfer")
@@ -27,7 +27,7 @@ public class TransferController {
     @RequestMapping(value = "/run", method = RequestMethod.POST)
     @ResponseBody
     public Map<String, Object> run() {
-        return transferService.runTransferProcess();
+        return transferService.runTransferProcess(TransferConst.EXEC_TYPE_MANUAL);
     }
 
     /** 후속처리(반품, 택배 0건) : 5번 IF 조회 ~ 6번 IF 역이체, 4번 IF To Bin 원복 1회 실행 */

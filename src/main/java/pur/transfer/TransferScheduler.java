@@ -21,9 +21,9 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @EnableScheduling
-public class TransferAgentScheduler {
+public class TransferScheduler {
 
-    private static final Logger LOG = LoggerFactory.getLogger(TransferAgentScheduler.class);
+    private static final Logger LOG = LoggerFactory.getLogger(TransferScheduler.class);
 
     @Autowired
     private TransferService transferService;
@@ -44,7 +44,7 @@ public class TransferAgentScheduler {
             return;
         }
         try {
-            transferService.runTransferProcess();
+            transferService.runTransferProcess(TransferConst.EXEC_TYPE_BATCH);
         } catch (Exception e) {
             // 1번 IF 조회 실패 등 : 다음 주기에 다시 실행
             LOG.error("[TRANSFER] 스케줄 실행 실패", e);
