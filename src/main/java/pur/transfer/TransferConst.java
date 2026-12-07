@@ -75,7 +75,7 @@ public final class TransferConst {
     public static final String AVAIL_STOCK_QTY = "AVAIL_STOCK_QTY"; // 가용재고 = 총재고 - 라인재고
 
     /* =====================================================================
-     * 2. STOCK_MAPPED_FCT 재고이체 변환 테이블 (= 6번 IF ERP 요청 필드)
+     * 2. STOCK_MAPPED_FCT 재고이체 변환 테이블 (= 7번 IF ERP 요청 필드)
      * ===================================================================== */
     public static final String PROCESS_ID        = "PROCESS_ID";        // 처리 ID
     public static final String PI_FWER           = "PI_FWER";           // From Plant
@@ -89,7 +89,7 @@ public final class TransferConst {
     public static final String PI_EKORG          = "PI_EKORG";          // Purchasing Organization
     public static final String PI_ZZPURCHASER_ID = "PI_ZZPURCHASER_ID"; // Purchaser
 
-    /** 6번 IF 로 ERP 에 보내는 필드 */
+    /** 7번 IF 로 ERP 에 보내는 필드 */
     public static final List<String> ERP_REQUEST_FIELDS = Collections.unmodifiableList(Arrays.asList(
             PARTREQ_OID, PI_FWER, PI_FLGO, PI_TWER, PI_TLGO, PI_MATNR, PI_MENGE,
             PI_BWTAR, PI_EKGRP, PI_EKORG, PI_ZZPURCHASER_ID));
@@ -109,6 +109,14 @@ public final class TransferConst {
     public static final String RESULT_CD           = "RESULT_CD";           // 외부 응답코드
     public static final String RESULT_MSG          = "RESULT_MSG";          // 외부 응답메시지
     public static final String AGENT_REJT_REASON   = "AGENT_REJT_REASON";   // Agent 작성 반려사유 (STATUS_CD=REJECTED 이력만)
+    /* ----- IF-06 Agent 처리상태 입력 요청 ----- */
+    public static final String AGENT_STATUS            = "AGENT_STATUS";   // 요청 필드 : 처리 상태
+    public static final String AGENT_STATUS_PROCESSING = "P";              // 처리 중
+    public static final String AGENT_STATUS_DONE       = "Y";              // 처리 완료
+    public static final String AGENT_STATUS_FAILED     = "F";              // 처리 실패
+    /** ctx 에 true 로 두면 이 처리의 이력 변경에서 IF-06 을 호출하지 않는다 (중복 청구 반려 등) */
+    public static final String AGENT_STATUS_SKIP       = "AGENT_STATUS_SKIP";
+
     public static final String EXEC_TYPE_CD        = "EXEC_TYPE_CD";        // 실행 유형 (BATCH / MANUAL)
     public static final String EXEC_TYPE_BATCH     = "BATCH";               // 배치(스케줄) 실행
     public static final String EXEC_TYPE_MANUAL    = "MANUAL";              // 즉시 실행 (챗봇 등 수동 요청)

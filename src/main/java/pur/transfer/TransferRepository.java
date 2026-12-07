@@ -109,6 +109,11 @@ public class TransferRepository {
         return id == null ? null : Long.valueOf(id.toString());
     }
 
+    /** LOG_ID 의 STEP_CD (IF-06 처리상태 판단용). 없으면 null */
+    public String selectProcessLogStep(Long logId) {
+        return sqlSession.selectOne(NS + "selectStockProcessStep", logId);
+    }
+
     /** 상태 이력 결과 갱신 (LOG_ID 기준) */
     public int updateProcessLog(Map<String, Object> log) {
         return sqlSession.update(NS + "updateStockProcess", log);

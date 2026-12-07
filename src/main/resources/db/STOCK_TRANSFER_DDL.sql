@@ -160,7 +160,7 @@ CREATE INDEX IX_STOCK_PROCESS_FCT_03 ON STOCK_PROCESS_FCT (FOLLOWUP_ID);
 --   (기존 값은 반려/원복 전송 사유였으므로 필요 시 STATUS_CD <> 'REJECTED' 행은 NULL 로 정리)
 
 -- 4-1. STOCK_RESTORE_FCT 재고이체 원복 팩트 테이블
---    후속처리(반품, 택배 0개) 중 [IF-6] ERP 역이체 요청이 성공했을 때 저장한다 (FOLLOWUP_ID 당 1건).
+--    후속처리(반품, 택배 0개) 중 [IF-7] ERP 역이체 요청이 성공했을 때 저장한다 (FOLLOWUP_ID 당 1건).
 CREATE TABLE STOCK_RESTORE_FCT (
     FOLLOWUP_ID          VARCHAR2(50)   NOT NULL,  -- 후속처리 식별키
     PROCESS_ID           VARCHAR2(30)   NOT NULL,  -- 처리 ID

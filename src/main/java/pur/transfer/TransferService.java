@@ -35,7 +35,7 @@ import static pur.transfer.TransferUtils.*;
  *   STOCK_MAPPING  가용재고 = 총재고 - 라인재고
  *                  가용 >= 요청 : 전량이체, 가용 < 요청 : GEMS_REJECT (부분이체 없음)
  *   ERP_MAPPING    필드/코드 매핑 -> STOCK_MAPPED_FCT 의 PI_* 컬럼 갱신
- *   ERP_TRANSFER   [IF-6] ERP 이체정보 전달
+ *   ERP_TRANSFER   [IF-7] ERP 이체정보 전달
  *                  실패 응답 -> 응답 메시지(없으면 메시지 마스터 문구)로 GEMS_REJECT
  *   GEMS_APPROVAL  [IF-2] EMS To Bin 변경(세 번째 자리 8) 및 이체승인
  *   GEMS_REJECT    [IF-3] EMS 반려
@@ -157,6 +157,8 @@ public class TransferService {
         // 1) 이미 승인 완료 or 반려 처리된 건 -> 중복 반려
         if (approvalDoneCnt > 0 || rejectCnt > 0) {
             Map<String, Object> ctx = newContext(oid, repository.nextProcessId());
+            // 이미 처리된 건의 중복 청구 반려 : 원 처리의 Agent 처리상태(Y 등)를 덮어쓰지 않도록 IF-06 은 호출하지 않는다
+            ctx.put(AGENT_STATUS_SKIP, Boolean.TRUE);
             repository.insertMapped(ctx);   // STOCK_PROCESS_FCT FK 부모 행
             String reason = step.message(MSG_CD_DUPLICATE, DEFAULT_MSG_DUPLICATE);
             step.insertLog(ctx, STEP_INTAKE, STATUS_REJECTED, null, reason, reason);
@@ -204,15 +206,16 @@ public class TransferService {
             step.recordIntakeError(ctx, e);
             return OUT_ERROR;
         }
-        Long logId = step.insertLog(ctx, STEP_INTAKE, STATUS_SUCCESS, null, null, null);
+        Long logId = step.insertLog(ctx, STEP_INTAKE, STATUS_IN_PROGRESS, null, null, null);   // IF-06 : P 처리중
 
         /* ---------- 기반려 건 ---------- */
         String gemsRejectReason = str(newRow.get(TRANS_REJT_REASON));
         if (!isBlank(gemsRejectReason)) {
             LOG.info("[TRANSFER] 기반려 청구 -> 반려 PARTREQ_OID={}, 사유={}", oid, gemsRejectReason);
-            step.updateLog(logId, STATUS_REJECTED, null, null, gemsRejectReason);
+            step.updateLog(ctx, logId, STATUS_REJECTED, null, null, gemsRejectReason);
             return step.reject(ctx, gemsRejectReason);
         }
+        step.updateLog(ctx, logId, STATUS_SUCCESS, null, null, null);
 
         /* ---------- STOCK_MAPPING : 가용재고 확인 ---------- */
         logId = step.insertLog(ctx, STEP_STOCK_MAPPING, STATUS_IN_PROGRESS, null, null, null);
@@ -234,7 +237,7 @@ public class TransferService {
         if (availQty.compareTo(reqQty) < 0) {
             return rejectAtStep(ctx, logId, stockMsg, MSG_CD_SHORT_STOCK, DEFAULT_MSG_SHORT_STOCK);
         }
-        step.updateLog(logId, STATUS_SUCCESS, null, stockMsg, null);
+        step.updateLog(ctx, logId, STATUS_SUCCESS, null, stockMsg, null);
 
         /* ---------- ERP_MAPPING : ERP 변환 및 FCT 적재 ---------- */
         logId = step.insertLog(ctx, STEP_ERP_MAPPING, STATUS_IN_PROGRESS, null, null, null);
@@ -245,12 +248,12 @@ public class TransferService {
         } catch (RuntimeException e) {
             // 마스터 데이터 문제일 가능성이 높아 반려하지 않고 ERROR -> 마스터 보완 후 다음 실행 때 재처리
             LOG.error("[TRANSFER] ERP 변환 실패 PARTREQ_OID={}", oid, e);
-            step.updateLog(logId, STATUS_ERROR, null, e.getMessage(), null);
+            step.updateLog(ctx, logId, STATUS_ERROR, null, e.getMessage(), null);
             return OUT_ERROR;
         }
-        step.updateLog(logId, STATUS_SUCCESS, null, null, null);
+        step.updateLog(ctx, logId, STATUS_SUCCESS, null, null, null);
 
-        /* ---------- ERP_TRANSFER : [IF-6] ERP 이체정보 전달 ---------- */
+        /* ---------- ERP_TRANSFER : [IF-7] ERP 이체정보 전달 ---------- */
         final Map<String, Object> erpRequest = toErpRequest(mapped);
         Map<String, Object> erpResult = step.runExternalStep(ctx, STEP_ERP_TRANSFER,
                 new TransferStepSupport.IfCall() {
@@ -272,7 +275,7 @@ public class TransferService {
     private String rejectAtStep(Map<String, Object> ctx, Long logId, String stockMsg,
                                 String msgCd, String defaultMsg) {
         String reason = step.message(msgCd, defaultMsg);
-        step.updateLog(logId, STATUS_REJECTED, null, stockMsg, reason);
+        step.updateLog(ctx, logId, STATUS_REJECTED, null, stockMsg, reason);
         return step.reject(ctx, reason);
     }
 
@@ -438,7 +441,7 @@ public class TransferService {
         return rows.get(0);
     }
 
-    /** 6번 IF 요청 : ERP_REQUEST_FIELDS 만 보낸다 (후속처리 역이체에서도 사용) */
+    /** 7번 IF 요청 : ERP_REQUEST_FIELDS 만 보낸다 (후속처리 역이체에서도 사용) */
     static Map<String, Object> toErpRequest(Map<String, Object> mapped) {
         Map<String, Object> req = new LinkedHashMap<String, Object>();
         for (String k : ERP_REQUEST_FIELDS) {

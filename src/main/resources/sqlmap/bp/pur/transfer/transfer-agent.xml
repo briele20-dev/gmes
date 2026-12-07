@@ -312,6 +312,10 @@
         )
     </insert>
 
+    <select id="selectStockProcessStep" parameterType="long" resultType="string">
+        SELECT STEP_CD FROM STOCK_PROCESS_FCT WHERE LOG_ID = #{value}
+    </select>
+
     <update id="updateStockProcess" parameterType="map">
         UPDATE STOCK_PROCESS_FCT
            SET STATUS_CD       = #{STATUS_CD,       jdbcType=VARCHAR}

@@ -19,7 +19,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
 
 /**
- * Agent -> EMS (1~5번 IF), Agent -> ERP (6번 IF) 호출 클라이언트.
+ * Agent -> EMS (1~6번 IF), Agent -> ERP (7번 IF) 호출 클라이언트.
  * 요청/응답은 모두 Map<String, Object> 로 주고받는다.
  */
 @Component
@@ -48,8 +48,11 @@ public class TransferIfClient {
     @Value("${transfer.if.ems.path.follow-up:/if/transfer/follow-up}")
     private String pathFollowUp;         // 5. 후속처리 (반품, 택배 0건) 조회
 
+    @Value("${transfer.if.ems.path.agent-status:/if/transfer/agent-status}")
+    private String pathAgentStatus;      // 6. Agent 처리상태 입력 요청
+
     @Value("${transfer.if.erp.path.transfer:/if/erp/transfer}")
-    private String pathErpTransfer;      // 6. 이체요청 정보 ERP 전달
+    private String pathErpTransfer;      // 7. 이체요청 정보 ERP 전달
 
     private final RestTemplate restTemplate;
 
@@ -107,7 +110,19 @@ public class TransferIfClient {
     }
 
     /* =========================================================
-     * 6. 이체요청 정보 ERP 전달 (Agent -> ERP)
+     * 6. Agent 처리상태 입력 요청 (Agent -> EMS)
+     *    요청 : PARTREQ_OID(내부 식별키), AGENT_STATUS(P 처리중 / Y 처리완료 / F 처리실패)
+     *    응답 : 처리 성공 여부(RESULT_CD), 오류 메시지(RESULT_MSG)
+     * ========================================================= */
+    public Map<String, Object> sendAgentStatus(String partreqOid, String agentStatus) {
+        Map<String, Object> req = new HashMap<String, Object>();
+        req.put(TransferConst.PARTREQ_OID, partreqOid);
+        req.put(TransferConst.AGENT_STATUS, agentStatus);
+        return toMap(call(emsBaseUrl + pathAgentStatus, HttpMethod.POST, req));
+    }
+
+    /* =========================================================
+     * 7. 이체요청 정보 ERP 전달 (Agent -> ERP)
      * ========================================================= */
     public Map<String, Object> sendTransferToErp(Map<String, Object> transferInfo) {
         return toMap(call(erpBaseUrl + pathErpTransfer, HttpMethod.POST, transferInfo));

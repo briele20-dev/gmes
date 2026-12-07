@@ -23,14 +23,14 @@ public class TransferController {
     @Autowired
     private TransferFollowUpService followUpService;
 
-    /** 신규이체 : 1번 IF 조회 ~ 2/3/6번 IF 처리 1회 실행 */
+    /** 신규이체 : 1번 IF 조회 ~ 2/3/7번 IF 처리 1회 실행 */
     @RequestMapping(value = "/run", method = RequestMethod.POST)
     @ResponseBody
     public Map<String, Object> run() {
         return transferService.runTransferProcess(TransferConst.EXEC_TYPE_MANUAL);
     }
 
-    /** 후속처리(반품, 택배 0건) : 5번 IF 조회 ~ 6번 IF 역이체, 4번 IF To Bin 원복 1회 실행 */
+    /** 후속처리(반품, 택배 0건) : 5번 IF 조회 ~ 7번 IF 역이체, 4번 IF To Bin 원복 1회 실행 */
     @RequestMapping(value = "/follow-up/run", method = RequestMethod.POST)
     @ResponseBody
     public Map<String, Object> runFollowUp() {
