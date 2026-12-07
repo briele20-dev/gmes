@@ -290,6 +290,7 @@ public class TransferFollowUpService {
             Map<String, Object> row = new HashMap<String, Object>();
             row.put(FOLLOWUP_ID, ctx.get(FOLLOWUP_ID));
             row.put(PROCESS_ID, ctx.get(PROCESS_ID));
+            row.put(PARTREQ_OID, oid);
             row.put(TRANS_QTY, qty);
             if (newRow != null) {
                 // 원복(IF-4) 때 보내는 변경 Bin (세 번째 자리 8). 변환 불가면 저장하지 않고(NULL) 원복 단계에서 오류 처리
