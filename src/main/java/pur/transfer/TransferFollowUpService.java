@@ -21,7 +21,7 @@ import static pur.transfer.TransferUtils.*;
  * 후속처리 (반품, 택배 0개 수량) 프로세스 : PROCESS_TYPE_CD = RETURN / ZERO_DELIVERY.
  *
  * <pre>
- * [IF-5] EMS 후속처리 대상 조회 (1분 주기, TransferAgentScheduler) -> 응답 없음이면 종료
+ * [IF-5] EMS 후속처리 대상 조회 (1분 주기, TransferScheduler) -> 응답 없음이면 종료
  * 건별:
  *   (처리유형 판단)  택배 0개 : YE_DELIVERYQTY = 0 -> ZERO_DELIVERY
  *                    반품     : YE_RTNQTY > 0     -> RETURN
@@ -133,14 +133,14 @@ public class TransferFollowUpService {
         int erpPendingCnt     = toInt(prior.get("ERP_PENDING_CNT"));
         int restoreDoneCnt    = toInt(prior.get("RESTORE_DONE_CNT"));
         int restorePendingCnt = toInt(prior.get("RESTORE_PENDING_CNT"));
-        int rejectCnt         = toInt(prior.get("REJECT_CNT"));
+        int rejectedCnt       = toInt(prior.get("REJECTED_CNT"));   // 반려 이력 (후속처리는 EMS 전송 없이 이력만 저장)
         int confirmedCnt      = toInt(prior.get("CONFIRMED_CNT"));
 
         if (confirmedCnt > 0) {
             LOG.info("[FOLLOW-UP] 최종 오류 확정(ERROR_CONFIRMED) 건 -> 건너뜀 PARTREQ_OID={}, 유형={}", oid, processType);
             return OUT_SKIP;
         }
-        if (restoreDoneCnt > 0 || rejectCnt > 0) {
+        if (restoreDoneCnt > 0 || rejectedCnt > 0) {
             LOG.info("[FOLLOW-UP] 이미 처리된 건 (원복 완료 또는 반려) PARTREQ_OID={}, 유형={}", oid, processType);
             return OUT_DUPLICATE;
         }
@@ -204,8 +204,8 @@ public class TransferFollowUpService {
         Map<String, Object> original = repository.selectOriginalTransfer(oid);
         if (original == null) {
             String reason = step.message(MSG_CD_ORIGINAL_NOT_FOUND, DEFAULT_MSG_ORIGINAL_NOT_FOUND);
-            step.updateLog(logId, STATUS_REJECTED, null, "ERP 이체 성공한 신규이체(NEW_TRANSFER) 이력 없음 (" + reason + ")", null);
-            return step.reject(ctx, reason);
+            step.updateLog(logId, STATUS_REJECTED, null, "ERP 이체 성공한 신규이체(NEW_TRANSFER) 이력 없음 (" + reason + ")", reason);
+            return step.rejectOrRecord(ctx, reason);   // 후속 건 : EMS 전송 안 함, 이력에만 저장
         }
         step.updateLog(logId, STATUS_SUCCESS, null, "원이체 PROCESS_ID=" + original.get(PROCESS_ID), null);
 
@@ -218,8 +218,8 @@ public class TransferFollowUpService {
         } catch (RuntimeException e) {
             LOG.error("[FOLLOW-UP] 역이체 변환 실패 PARTREQ_OID={}", oid, e);
             String reason = step.message(MSG_CD_MAPPING_FAIL, DEFAULT_MSG_MAPPING_FAIL);
-            step.updateLog(logId, STATUS_REJECTED, null, e.getMessage(), null);
-            return step.reject(ctx, reason);
+            step.updateLog(logId, STATUS_REJECTED, null, e.getMessage(), reason);
+            return step.rejectOrRecord(ctx, reason);   // 후속 건 : EMS 전송 안 함, 이력에만 저장
         }
         step.updateLog(logId, STATUS_SUCCESS, null,
                 "역이체 " + reverse.get(PI_FWER) + "/" + reverse.get(PI_FLGO) + " -> "
@@ -228,7 +228,7 @@ public class TransferFollowUpService {
 
         /* ---------- ERP_TRANSFER : [IF-6] ERP 역이체 요청 ---------- */
         final Map<String, Object> erpRequest = TransferService.toErpRequest(reverse);
-        Map<String, Object> erpResult = step.runExternalStep(ctx, STEP_ERP_TRANSFER, null,
+        Map<String, Object> erpResult = step.runExternalStep(ctx, STEP_ERP_TRANSFER,
                 new TransferStepSupport.IfCall() {
                     public Map<String, Object> call() {
                         return ifClient.sendTransferToErp(erpRequest);
@@ -239,6 +239,9 @@ public class TransferFollowUpService {
             //    연결 실패 : ERROR (다음 실행 때 재처리), 응답 타임아웃 : UNKNOWN (보류)
             return step.rejectOnStepFailure(ctx, erpResult, MSG_CD_REVERSE_FAIL, DEFAULT_MSG_REVERSE_FAIL);
         }
+
+        /* ---------- STOCK_RESTORE_FCT : 역이체 성공 시 원복 팩트 저장 ---------- */
+        saveRestoreFact(ctx, oid, toDecimal(reverse.get(PI_MENGE)));
 
         /* ---------- GEMS_RESTORE : [IF-4] EMS To Bin 원복 ---------- */
         return restore(ctx, oid, toDecimal(reverse.get(PI_MENGE)), OUT_RESTORED);
@@ -254,10 +257,7 @@ public class TransferFollowUpService {
         Map<String, Object> ctx = step.newContext(oid, processId, processType, str(retry.get(FOLLOWUP_ID)));
         LOG.info("[FOLLOW-UP] {} 재시도 PARTREQ_OID={}, PROCESS_ID={}", stepCd, oid, processId);
 
-        if (STEP_GEMS_REJECT.equals(stepCd)) {
-            String out = step.reject(ctx, str(retry.get(GEMS_REQ_REASON)));
-            return OUT_REJECT.equals(out) ? OUT_RESUME : out;
-        }
+        // 후속처리는 EMS 반려를 보내지 않으므로 GEMS_REJECT 재시도 대상이 없다 (ERP_TRANSFER 만)
 
         // ERP_TRANSFER : 저장해 둔 역이체 변환 데이터(STOCK_MAPPED_FCT)로 다시 요청
         Map<String, Object> mapped = repository.selectMappedByProcessId(processId);
@@ -267,7 +267,7 @@ public class TransferFollowUpService {
             return OUT_CONFIRMED;
         }
         final Map<String, Object> erpRequest = TransferService.toErpRequest(mapped);
-        Map<String, Object> erpResult = step.runExternalStep(ctx, STEP_ERP_TRANSFER, null,
+        Map<String, Object> erpResult = step.runExternalStep(ctx, STEP_ERP_TRANSFER,
                 new TransferStepSupport.IfCall() {
                     public Map<String, Object> call() {
                         return ifClient.sendTransferToErp(erpRequest);
@@ -276,7 +276,32 @@ public class TransferFollowUpService {
         if (!STATUS_SUCCESS.equals(erpResult.get(STATUS_CD))) {
             return step.rejectOnStepFailure(ctx, erpResult, MSG_CD_REVERSE_FAIL, DEFAULT_MSG_REVERSE_FAIL);
         }
+        saveRestoreFact(ctx, oid, toDecimal(mapped.get(PI_MENGE)));
         return restore(ctx, oid, toDecimal(mapped.get(PI_MENGE)), OUT_RESUME);
+    }
+
+    /**
+     * STOCK_RESTORE_FCT 저장 : [IF-6] ERP 역이체 응답 성공 시점.
+     * 저장 실패가 원복(EMS) 진행을 막지 않도록 로그만 남긴다 (FOLLOWUP_ID 로 다시 저장해도 같은 행 갱신).
+     */
+    private void saveRestoreFact(Map<String, Object> ctx, String oid, BigDecimal qty) {
+        try {
+            Map<String, Object> newRow = repository.selectNewByOid(oid);
+            Map<String, Object> row = new HashMap<String, Object>();
+            row.put(FOLLOWUP_ID, ctx.get(FOLLOWUP_ID));
+            row.put(PROCESS_ID, ctx.get(PROCESS_ID));
+            row.put(TRANS_QTY, qty);
+            if (newRow != null) {
+                row.put(TO_BIN, newRow.get(TO_BIN));
+                row.put(TO_BASKET, newRow.get(TO_BASKET));
+                row.put(TRANS_COST, newRow.get(TRANS_COST));
+                row.put(TO_SITEID, newRow.get(TO_SITEID));
+                row.put(TRANS_REQBY_NM, newRow.get(TRANS_REQBY_NM));
+            }
+            repository.mergeRestore(row);
+        } catch (RuntimeException e) {
+            LOG.error("[FOLLOW-UP] STOCK_RESTORE_FCT 저장 실패 FOLLOWUP_ID={}", ctx.get(FOLLOWUP_ID), e);
+        }
     }
 
     /** ERP 역이체는 끝났는데 To Bin 원복이 실패했던 건 : 같은 PROCESS_ID 로 원복만 재시도 */
@@ -310,10 +335,7 @@ public class TransferFollowUpService {
             return OUT_ERROR;
         }
         final Map<String, Object> req = TransferStepSupport.buildBinRequest(newRow, qty, changedBin);
-        // GEMS_REQ_REASON : 원복 사유 (반품 / 택배수량 0개 처리에 따른 원복)
-        String restoreReason = PROCESS_TYPE_ZERO_DELIVERY.equals(ctx.get(PROCESS_TYPE_CD))
-                ? "택배수량 0개 처리에 따른 To Bin 원복" : "반품 처리에 따른 To Bin 원복";
-        Map<String, Object> res = step.runExternalStep(ctx, STEP_GEMS_RESTORE, restoreReason,
+        Map<String, Object> res = step.runExternalStep(ctx, STEP_GEMS_RESTORE,
                 new TransferStepSupport.IfCall() {
                     public Map<String, Object> call() {
                         return ifClient.restoreToBin(req);

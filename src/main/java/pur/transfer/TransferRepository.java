@@ -34,6 +34,11 @@ public class TransferRepository {
 
     /* ---------------- STOCK_NEW_FCT ---------------- */
 
+    /** 재고이체 원복 팩트(STOCK_RESTORE_FCT) 저장. FOLLOWUP_ID 당 1건 (다시 저장하면 갱신) */
+    public int mergeRestore(Map<String, Object> restoreRow) {
+        return sqlSession.update(NS + "mergeStockRestore", restoreRow);
+    }
+
     /** 신규 팩트 적재 (기존 건이면 최신 EMS 값으로 갱신) */
     public int mergeNew(Map<String, Object> newRow) {
         return sqlSession.update(NS + "mergeStockNew", newRow);
@@ -137,7 +142,7 @@ public class TransferRepository {
 
     /**
      * 재시도 대상 : 가장 최근에 실패(ERROR / UNKNOWN)한 ERP_TRANSFER 또는 GEMS_REJECT 이력.
-     * LOG_ID, PROCESS_ID, FOLLOWUP_ID, STEP_CD, GEMS_REQ_REASON. 없으면 null.
+     * LOG_ID, PROCESS_ID, FOLLOWUP_ID, STEP_CD, AGENT_REJT_REASON. 없으면 null.
      * (GEMS_APPROVAL / GEMS_RESTORE 재시도는 ERP_DONE_PROCESS_ID 로 판단한다)
      */
     public Map<String, Object> selectRetryTarget(String partreqOid, String processTypeCd) {

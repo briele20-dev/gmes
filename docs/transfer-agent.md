@@ -22,7 +22,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | `src/main/java/.../transfer/TransferFollowUpService.java` | 후속처리(반품, 택배 0건) 프로세스 `runFollowUpProcess()` |
 | `src/main/java/.../transfer/TransferStepSupport.java` | 두 프로세스 공통: 외부 IF 단계 실행, 상태 이력, 반려 규칙, To Bin 요청 구성 |
 | `src/main/java/.../transfer/TransferUtils.java` | Map 값 변환 유틸 |
-| `src/main/java/.../transfer/TransferAgentScheduler.java` | 후속처리 1분 주기 실행 |
+| `src/main/java/.../transfer/TransferScheduler.java` | 후속처리 1분 주기 실행 |
 | `src/main/java/.../transfer/TransferController.java` | 수동 실행용 REST 엔드포인트 |
 | `src/main/resources/sqlmap/bp/pur/transfer/transfer-agent.xml` | MyBatis SQL 매퍼 |
 | `src/main/resources/db/STOCK_TRANSFER_DDL.sql` | 테이블 7개, 시퀀스 3개, PK/FK, 기준 데이터 예시 |
@@ -67,6 +67,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | `STOCK_FU_FCT` | 재고이체 후속 팩트. 반품, 택배 0건 후속처리 (5번 IF 응답) | FOLLOWUP_ID |
 | `STOCK_MAPPED_FCT` | ERP 변환 데이터(처리 단위 헤더). 6번 IF로 보내는 PI_* 필드 | PROCESS_ID |
 | `STOCK_PROCESS_FCT` | 단계별 상태 이력 | LOG_ID |
+| `STOCK_RESTORE_FCT` | 재고이체 원복 팩트. 후속처리에서 [IF-6] ERP 역이체가 성공하면 저장 | FOLLOWUP_ID |
 | `STOCK_FIELD_MAP_MST` | ERP 필드 ← EMS 필드 매핑 | ERP_FIELD_NM |
 | `STOCK_CODE_MAP_MST` | (EMS From 창고, EMS To 사업장) → (ERP 창고, ERP 사업장) | GEMS_LOCATION, GEMS_TO_SITEID |
 | `STOCK_MSG_MAP_MST` | 반려 메시지 문구 | MSG_TYPE_CD, MSG_CD |
@@ -81,11 +82,14 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | `STOCK_PROCESS_FCT.PROCESS_ID` | `STOCK_MAPPED_FCT.PROCESS_ID` |
 | `STOCK_PROCESS_FCT.PARTREQ_OID` | `STOCK_NEW_FCT.PARTREQ_OID` |
 | `STOCK_PROCESS_FCT.FOLLOWUP_ID` | `STOCK_FU_FCT.FOLLOWUP_ID` |
+| `STOCK_RESTORE_FCT.FOLLOWUP_ID` | `STOCK_FU_FCT.FOLLOWUP_ID` |
+| `STOCK_RESTORE_FCT.PROCESS_ID` | `STOCK_MAPPED_FCT.PROCESS_ID` |
 
 - FK 때문에 입력 순서는 `STOCK_NEW_FCT` → `STOCK_MAPPED_FCT` 헤더 → `STOCK_PROCESS_FCT` 입니다.
 - `STOCK_MAPPED_FCT`는 처리(PROCESS_ID)를 시작할 때 헤더 행(PROCESS_ID, PARTREQ_OID)을 먼저 만들고, ERP_MAPPING 단계에서 PI_* 컬럼을 채웁니다.
-- `STOCK_MAPPED_FCT`의 컬럼 순서는 PROCESS_ID, PARTREQ_OID, FOLLOWUP_ID, PROCESS_TYPE_CD, FROM_SITEID_NM(FROM 사업장명), FROM_SITEID(FROM 사업장), PI_* 입니다.
-- `FROM_SITEID_NM`, `FROM_SITEID`는 컬럼만 추가했고 아직 값을 채우지 않습니다 (채울 원천 필드 미정).
+- `STOCK_MAPPED_FCT`의 컬럼 순서는 PROCESS_ID, PARTREQ_OID, FOLLOWUP_ID, PROCESS_TYPE_CD, PI_* 입니다 (`FROM_SITEID_NM`, `FROM_SITEID` 컬럼은 제거했습니다).
+- `STOCK_NEW_FCT.EXEC_TYPE_CD`(TRANS_DT 다음 컬럼)는 실행유형입니다. 스케줄러 실행은 `BATCH`, 챗봇의 즉시 실행 요청(`POST .../run`)은 `MANUAL`로 저장합니다. 최초 적재 값을 유지합니다.
+- `STOCK_RESTORE_FCT`는 FOLLOWUP_ID 당 1건입니다. 컬럼은 PROCESS_ID, TRANS_QTY(역이체 수량), TO_BIN, TO_BASKET, TRANS_COST, TO_SITEID, TRANS_REQBY_NM(TO_BIN 이하는 원이체 `STOCK_NEW_FCT` 값)이며, ERP 역이체 응답이 성공일 때 저장합니다.
 - `STOCK_CODE_MAP_MST`는 CREATE_DT/ETL_DT 대신 REGR_ID, REG_DTTM, MODR_ID, MOD_DTTM 을 씁니다(마스터 등록자와 수정자 관리용, Agent는 읽기만 합니다).
 - 1번 IF 응답 필드는 `STOCK_NEW_FCT` 컬럼과 같습니다(`PROCESS_TYPE_CD`는 Agent가 `NEW_TRANSFER`로 채웁니다).
 
@@ -233,9 +237,9 @@ ERP에는 `ERP_REQUEST_FIELDS`에 정의한 `PARTREQ_OID`와 PI_* 필드 10개�
 | 요청 후 응답 대기 중 타임아웃 (상대 처리 여부를 모름) | UNKNOWN | 아니요 (다음 배치 때 재시도) |
 
 - 응답의 `RESULT_CD`, `RESULT_MSG`를 이력에 저장합니다.
-- `GEMS_REQ_REASON`은 EMS로 사유를 보내는 두 경우에만 저장합니다. 그 외 단계에서는 비워 둡니다.
-  1. EMS 반려 요청(`GEMS_REJECT`): 반려사유
-  2. 후속처리 원복(`GEMS_RESTORE`): 원복 사유 ("반품 처리에 따른 To Bin 원복" / "택배수량 0개 처리에 따른 To Bin 원복")
+- `AGENT_REJT_REASON`은 Agent가 작성한 반려사유(담당자에게 전송할 문구)이며 `STATUS_CD = REJECTED`인 이력에만 저장합니다. 그 외 이력에서는 비워 둡니다.
+  - 신규이체: REJECTED 이력을 남긴 뒤 같은 사유로 EMS 반려(`GEMS_REJECT`)를 보냅니다.
+  - 후속처리(반품, 택배 0개): EMS로 반려를 보내지 않고 REJECTED 이력에만 저장합니다. 중복 판단은 REJECTED 이력(`REJECTED_CNT`)으로 합니다.
 - 상태 갱신 자체가 실패하면 `IN_PROGRESS`가 남습니다. ERP_TRANSFER, GEMS_RESTORE라면 다음 실행 때 보류 대상이 되므로 이중 처리를 막을 수 있습니다.
 
 **재시도 규칙 (IF 응답 오류, 타임아웃)**
@@ -248,7 +252,7 @@ ERP에는 `ERP_REQUEST_FIELDS`에 정의한 `PARTREQ_OID`와 PI_* 필드 10개�
 - 재시도 주기는 다음 배치입니다. 신규이체는 다음 `runTransferProcess` 실행 때, 후속처리는 다음 1분 주기 때 합니다. 한 배치에서 같은 건을 여러 번 호출하지 않습니다.
 - 최대 재시도는 2회입니다 (`transfer.retry.max`). 최초 호출 1회와 재시도 2회, 총 3회 호출해 모두 실패하면 마지막 이력의 `STATUS_CD`를 `ERROR_CONFIRMED`로 바꾸고 종료합니다. 이후 배치에서는 SKIP하고 반려도 보내지 않습니다.
 - 실패 횟수는 `STOCK_PROCESS_FCT`에서 같은 PARTREQ_OID, 처리유형, 단계의 ERROR / UNKNOWN / ERROR_CONFIRMED 이력 건수로 셉니다 (`countStepFailures`).
-- 재시도는 같은 PROCESS_ID로 이력을 이어 남기고 실패한 단계부터 다시 합니다. `selectRetryTarget`이 가장 최근에 실패한 `ERP_TRANSFER` / `GEMS_REJECT` 이력을 찾습니다. ERP_TRANSFER는 `STOCK_MAPPED_FCT`에 저장된 변환 데이터를, GEMS_REJECT는 이력에 저장된 반려사유를 그대로 씁니다. GEMS_APPROVAL, GEMS_RESTORE는 ERP 이체 성공 이력(`ERP_DONE_PROCESS_ID`)으로 찾아 이어서 합니다.
+- 재시도는 같은 PROCESS_ID로 이력을 이어 남기고 실패한 단계부터 다시 합니다. `selectRetryTarget`이 가장 최근에 실패한 `ERP_TRANSFER` / `GEMS_REJECT` 이력을 찾습니다. ERP_TRANSFER는 `STOCK_MAPPED_FCT`에 저장된 변환 데이터를, GEMS_REJECT(신규이체만)는 같은 처리의 REJECTED 이력에 저장된 `AGENT_REJT_REASON`을 그대로 씁니다. GEMS_APPROVAL, GEMS_RESTORE는 ERP 이체 성공 이력(`ERP_DONE_PROCESS_ID`)으로 찾아 이어서 합니다.
 - **주의**: ERP_TRANSFER가 타임아웃(UNKNOWN)이어도 재시도합니다. ERP가 같은 PARTREQ_OID를 중복 요청으로 걸러내지 못하면 이중 이체가 될 수 있습니다. ERP 이체가 `IN_PROGRESS`로 남은 경우(이력 갱신 실패)는 기존처럼 보류하고 수동 확인합니다.
 - INTAKE, STOCK_MAPPING, ERP_MAPPING 같은 내부 단계의 오류는 이 규칙의 대상이 아니며 기존대로 다음 배치에서 다시 처리합니다.
 
@@ -257,7 +261,7 @@ ERP에는 `ERP_REQUEST_FIELDS`에 정의한 `PARTREQ_OID`와 PI_* 필드 10개�
 ERP 이체(신규이체)와 ERP 역이체(후속처리)가 위 표의 "반려 대상"으로 실패하면 다음 순서로 반려합니다.
 
 1. 반려사유를 정합니다. 응답 메시지(`RESULT_MSG`)가 있으면 그 메시지를 쓰고, 없으면 `STOCK_MSG_MAP_MST` 문구(ERP_FAIL / REVERSE_FAIL)를 씁니다.
-2. 3번 IF로 EMS 반려사유 필드(`TRANS_REJT_REASON`)에 반려사유를 담아 반려를 요청합니다(`GEMS_REJECT` 이력에만 `GEMS_REQ_REASON`을 저장합니다. 실패한 ERP 단계 이력에는 응답 메시지가 `RESULT_MSG`로 남아 있습니다).
+2. 3번 IF로 EMS 반려사유 필드(`TRANS_REJT_REASON`)에 반려사유를 담아 반려를 요청합니다(실패한 ERP 단계 이력은 `REJECTED`로 바꾸고 `AGENT_REJT_REASON`에 반려사유를 저장합니다. 응답 메시지는 `RESULT_MSG`로 남습니다. 후속처리는 EMS 전송 없이 이력만 저장합니다).
 
 가용재고 부족 등 처리 과정에서 생긴 반려도 같은 3번 IF로 반려사유 필드에 담아 보냅니다.
 
@@ -292,7 +296,7 @@ ERP 이체(신규이체)와 ERP 역이체(후속처리)가 위 표의 "반려 �
 
 ## 5-2. 후속처리 프로세스 `runFollowUpProcess()` (IF-05)
 
-반품, 택배 0개 수량이 발생한 건을 EMS에서 조회해 ERP 역이체와 EMS To Bin 원복을 합니다. `TransferAgentScheduler`가 1분 주기로 실행합니다(이전 실행이 끝나고 1분 뒤).
+반품, 택배 0개 수량이 발생한 건을 EMS에서 조회해 ERP 역이체와 EMS To Bin 원복을 합니다. `TransferScheduler`가 1분 주기로 실행합니다(이전 실행이 끝나고 1분 뒤).
 
 ### 처리유형 판단
 
@@ -406,7 +410,7 @@ Oracle은 null 값을 바인딩할 때 타입을 지정하지 않으면 오류�
 | `transfer.followup.schedule.initial-delay-ms` | 5000 (5초) | 기동 후 첫 실행까지 대기 |
 
 - 여러 서버에서 동시에 켜면 같은 건을 중복 처리할 수 있으므로 한 서버에서만 켭니다.
-- `TransferAgentScheduler`에 `@EnableScheduling`을 붙여 두었습니다. 프로젝트 설정에 이미 있으면 지워도 됩니다.
+- `TransferScheduler`에 `@EnableScheduling`을 붙여 두었습니다. 프로젝트 설정에 이미 있으면 지워도 됩니다.
 - 신규이체(`runTransferProcess`)는 기본적으로 수동 실행(`POST`)입니다. 위 이체요청 스케줄을 켜면 주기 실행도 됩니다.
 - 두 스케줄은 Spring 기본 스케줄러(스레드 1개)에서 번갈아 실행되므로 동시에 겹치지 않습니다.
 

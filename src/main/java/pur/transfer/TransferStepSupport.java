@@ -61,23 +61,23 @@ public class TransferStepSupport {
     }
 
     public Long insertLog(Map<String, Object> ctx, String stepCd, String statusCd,
-                          String resultCd, String resultMsg, String gemsReqReason) {
+                          String resultCd, String resultMsg, String agentRejtReason) {
         Map<String, Object> log = new HashMap<String, Object>(ctx);
         log.put(STEP_CD, stepCd);
         log.put(STATUS_CD, statusCd);
         log.put(RESULT_CD, resultCd);
         log.put(RESULT_MSG, cut(resultMsg));
-        log.put(GEMS_REQ_REASON, cut(gemsReqReason));
+        log.put(AGENT_REJT_REASON, cut(agentRejtReason));
         return repository.insertProcessLog(log);
     }
 
-    public void updateLog(Long logId, String statusCd, String resultCd, String resultMsg, String gemsReqReason) {
+    public void updateLog(Long logId, String statusCd, String resultCd, String resultMsg, String agentRejtReason) {
         Map<String, Object> log = new HashMap<String, Object>();
         log.put(LOG_ID, logId);
         log.put(STATUS_CD, statusCd);
         log.put(RESULT_CD, resultCd);
         log.put(RESULT_MSG, cut(resultMsg));
-        log.put(GEMS_REQ_REASON, cut(gemsReqReason));
+        log.put(AGENT_REJT_REASON, cut(agentRejtReason));
         repository.updateProcessLog(log);
     }
 
@@ -118,9 +118,8 @@ public class TransferStepSupport {
      * <p>결과 Map : STATUS_CD, RESULT_CD, RESULT_MSG, LOG_ID, STEP_RESPONDED(Boolean)
      * 이력 갱신이 실패하면 IN_PROGRESS 가 남으므로 다음 실행 때 보류 대상이 된다.
      */
-    public Map<String, Object> runExternalStep(Map<String, Object> ctx, String stepCd,
-                                               String gemsReqReason, IfCall call) {
-        Long logId = insertLog(ctx, stepCd, STATUS_IN_PROGRESS, null, null, gemsReqReason);
+    public Map<String, Object> runExternalStep(Map<String, Object> ctx, String stepCd, IfCall call) {
+        Long logId = insertLog(ctx, stepCd, STATUS_IN_PROGRESS, null, null, null);
 
         String status;
         String resultCd = null;
@@ -154,7 +153,7 @@ public class TransferStepSupport {
             LOG.warn("[TRANSFER] {} {} PARTREQ_OID={}, RESULT_CD={}, RESULT_MSG={}",
                     stepCd, status, ctx.get(PARTREQ_OID), resultCd, resultMsg);
         }
-        updateLog(logId, status, resultCd, resultMsg, gemsReqReason);
+        updateLog(logId, status, resultCd, resultMsg, null);
 
         if (isRetryableFailure(stepCd, status, responded)) {
             int failCnt = repository.countStepFailures(ctx, stepCd);
@@ -162,7 +161,7 @@ public class TransferStepSupport {
                 LOG.error("[TRANSFER] {} 재시도 {}회 초과 -> 최종 오류 확정(ERROR_CONFIRMED) PARTREQ_OID={}",
                         stepCd, maxRetry, ctx.get(PARTREQ_OID));
                 status = STATUS_ERROR_CONFIRMED;
-                updateLog(logId, status, resultCd, resultMsg, gemsReqReason);
+                updateLog(logId, status, resultCd, resultMsg, null);
             }
         }
 
@@ -205,10 +204,13 @@ public class TransferStepSupport {
      * IF-03 반려
      * ===================================================================== */
 
-    /** GEMS_REJECT : 반려사유를 EMS 반려사유 필드에 담아 반려 요청 */
+    /**
+     * GEMS_REJECT : 반려사유를 EMS 반려사유 필드에 담아 반려 요청 (신규이체만).
+     * 반려사유(AGENT_REJT_REASON)는 반려를 결정한 REJECTED 이력에 저장하므로 이 이력에는 저장하지 않는다.
+     */
     public String reject(Map<String, Object> ctx, final String reason) {
         final String oid = str(ctx.get(PARTREQ_OID));
-        Map<String, Object> res = runExternalStep(ctx, STEP_GEMS_REJECT, reason, new IfCall() {
+        Map<String, Object> res = runExternalStep(ctx, STEP_GEMS_REJECT, new IfCall() {
             public Map<String, Object> call() {
                 return ifClient.rejectTransfer(oid, reason);
             }
@@ -223,7 +225,8 @@ public class TransferStepSupport {
      *   <li>UNKNOWN (응답 대기 중 타임아웃) : 상대가 처리했을 수 있으므로 반려하지 않는다 -> UNKNOWN (다음 배치 때 재시도)</li>
      *   <li>상대가 응답하지 않은 ERROR (연결 실패, 5xx 등) : 반려하지 않는다 -> ERROR (다음 배치 때 재시도)</li>
      *   <li>상대가 실패로 응답 : 응답 메시지가 있으면 그 메시지를, 없으면 STOCK_MSG_MAP_MST 문구를
-     *       반려사유로 정하고, 실패한 단계의 STOCK_PROCESS_FCT 이력에 반려사유를 갱신한 뒤 반려 요청</li>
+     *       반려사유로 정하고, 실패한 단계의 STOCK_PROCESS_FCT 이력을 REJECTED 로 바꿔 반려사유를 저장한다.
+     *       신규이체는 이어서 EMS 에 반려 요청을 보내고, 후속처리는 EMS 로 보내지 않고 이력에만 남긴다.</li>
      * </ul>
      */
     public String rejectOnStepFailure(Map<String, Object> ctx, Map<String, Object> stepResult,
@@ -242,8 +245,21 @@ public class TransferStepSupport {
         String resultMsg = str(stepResult.get(RESULT_MSG));
         String reason = isBlank(resultMsg) ? message(msgCd, defaultMsg) : resultMsg;
 
-        // 반려사유(GEMS_REQ_REASON)는 EMS 로 보내는 GEMS_REJECT 단계 이력에만 저장한다
-        return reject(ctx, reason);
+        // 실패한 단계 이력을 REJECTED 로 바꾸고 반려사유 저장 (응답코드/메시지는 그대로)
+        Object logId = stepResult.get(LOG_ID);
+        if (logId != null) {
+            updateLog(Long.valueOf(logId.toString()), STATUS_REJECTED, str(stepResult.get(RESULT_CD)), resultMsg, reason);
+        }
+        return rejectOrRecord(ctx, reason);
+    }
+
+    /** 신규이체는 EMS 에 반려 요청, 후속처리(반품, 택배 0건)는 전송하지 않고 이력에만 저장 */
+    public String rejectOrRecord(Map<String, Object> ctx, String reason) {
+        if (PROCESS_TYPE_NEW_TRANSFER.equals(ctx.get(PROCESS_TYPE_CD))) {
+            return reject(ctx, reason);
+        }
+        LOG.info("[FOLLOW-UP] 반려사유 이력 저장만 함 (EMS 전송 안 함) PARTREQ_OID={}, 사유={}", ctx.get(PARTREQ_OID), reason);
+        return OUT_REJECT;
     }
 
     /** STOCK_MSG_MAP_MST 반려 메시지 문구 (없거나 조회 실패면 기본 문구) */

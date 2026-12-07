@@ -76,7 +76,10 @@ public class TransferService {
     /* =====================================================================
      * 메인 프로세스
      * ===================================================================== */
-    public Map<String, Object> runTransferProcess() {
+    /**
+     * @param execType 실행유형 : EXEC_TYPE_BATCH (스케줄러) / EXEC_TYPE_MANUAL (챗봇 즉시 실행 요청)
+     */
+    public Map<String, Object> runTransferProcess(String execType) {
         Map<String, Object> summary = new LinkedHashMap<String, Object>();
         for (String k : new String[] {"TOTAL", OUT_FULL, OUT_RESUME, OUT_REJECT,
                 OUT_DUPLICATE, OUT_HOLD, OUT_SKIP, OUT_ERROR, OUT_UNKNOWN, OUT_CONFIRMED}) {
@@ -99,7 +102,7 @@ public class TransferService {
         for (Map<String, Object> item : list) {
             String oid = str(item.get(PARTREQ_OID));
             try {
-                increase(summary, processItem(item, oid, seenOids, fieldMaps));
+                increase(summary, processItem(item, oid, seenOids, fieldMaps, execType));
             } catch (Exception e) {
                 LOG.error("[TRANSFER] 처리 오류 PARTREQ_OID={}", oid, e);
                 increase(summary, OUT_ERROR);
@@ -127,7 +130,7 @@ public class TransferService {
 
     /** 청구 1건 : 중복/재처리 판단 후 분기 */
     private String processItem(Map<String, Object> item, String oid, Set<String> seenOids,
-                               List<Map<String, Object>> fieldMaps) {
+                               List<Map<String, Object>> fieldMaps, String execType) {
         if (isBlank(oid)) {
             throw new IllegalArgumentException("PARTREQ_OID 누락: " + item);
         }
@@ -156,7 +159,7 @@ public class TransferService {
             Map<String, Object> ctx = newContext(oid, repository.nextProcessId());
             repository.insertMapped(ctx);   // STOCK_PROCESS_FCT FK 부모 행
             String reason = step.message(MSG_CD_DUPLICATE, DEFAULT_MSG_DUPLICATE);
-            step.insertLog(ctx, STEP_INTAKE, STATUS_REJECTED, null, reason, null);
+            step.insertLog(ctx, STEP_INTAKE, STATUS_REJECTED, null, reason, reason);
             String out = step.reject(ctx, reason);
             return OUT_REJECT.equals(out) ? OUT_DUPLICATE : out;
         }
@@ -179,11 +182,12 @@ public class TransferService {
         }
 
         // 5) 신규 처리 (이력 없음 or ERP 이체 전 단계에서 실패했던 건)
-        return processNew(item, oid, fieldMaps);
+        return processNew(item, oid, fieldMaps, execType);
     }
 
     /** 신규이체 처리 : INTAKE -> STOCK_MAPPING -> ERP_MAPPING -> ERP_TRANSFER -> GEMS_APPROVAL */
-    private String processNew(Map<String, Object> item, final String oid, List<Map<String, Object>> fieldMaps) {
+    private String processNew(Map<String, Object> item, final String oid, List<Map<String, Object>> fieldMaps,
+                              String execType) {
         Map<String, Object> ctx = newContext(oid, repository.nextProcessId());
 
         /* ---------- INTAKE : STOCK_NEW_FCT 적재 + STOCK_MAPPED_FCT 헤더 생성 ---------- */
@@ -191,6 +195,7 @@ public class TransferService {
         Map<String, Object> newRow;
         try {
             newRow = normalizeNew(item);
+            newRow.put(EXEC_TYPE_CD, execType);   // BATCH / MANUAL (최초 적재 값 유지)
             repository.mergeNew(newRow);
             repository.insertMapped(ctx);
         } catch (RuntimeException e) {
@@ -205,6 +210,7 @@ public class TransferService {
         String gemsRejectReason = str(newRow.get(TRANS_REJT_REASON));
         if (!isBlank(gemsRejectReason)) {
             LOG.info("[TRANSFER] 기반려 청구 -> 반려 PARTREQ_OID={}, 사유={}", oid, gemsRejectReason);
+            step.updateLog(logId, STATUS_REJECTED, null, null, gemsRejectReason);
             return step.reject(ctx, gemsRejectReason);
         }
 
@@ -246,7 +252,7 @@ public class TransferService {
 
         /* ---------- ERP_TRANSFER : [IF-6] ERP 이체정보 전달 ---------- */
         final Map<String, Object> erpRequest = toErpRequest(mapped);
-        Map<String, Object> erpResult = step.runExternalStep(ctx, STEP_ERP_TRANSFER, null,
+        Map<String, Object> erpResult = step.runExternalStep(ctx, STEP_ERP_TRANSFER,
                 new TransferStepSupport.IfCall() {
                     public Map<String, Object> call() {
                         return ifClient.sendTransferToErp(erpRequest);
@@ -266,7 +272,7 @@ public class TransferService {
     private String rejectAtStep(Map<String, Object> ctx, Long logId, String stockMsg,
                                 String msgCd, String defaultMsg) {
         String reason = step.message(msgCd, defaultMsg);
-        step.updateLog(logId, STATUS_REJECTED, null, stockMsg, null);
+        step.updateLog(logId, STATUS_REJECTED, null, stockMsg, reason);
         return step.reject(ctx, reason);
     }
 
@@ -283,7 +289,11 @@ public class TransferService {
 
         if (STEP_GEMS_REJECT.equals(stepCd)) {
             // 처음 보내려던 반려사유 그대로
-            String out = step.reject(ctx, str(retry.get(GEMS_REQ_REASON)));
+            String reason = str(retry.get(AGENT_REJT_REASON));
+            if (isBlank(reason)) {
+                reason = step.message(MSG_CD_ERP_FAIL, DEFAULT_MSG_ERP_FAIL);
+            }
+            String out = step.reject(ctx, reason);
             return OUT_REJECT.equals(out) ? OUT_RESUME : out;
         }
 
@@ -295,7 +305,7 @@ public class TransferService {
             return OUT_CONFIRMED;
         }
         final Map<String, Object> erpRequest = toErpRequest(mapped);
-        Map<String, Object> erpResult = step.runExternalStep(ctx, STEP_ERP_TRANSFER, null,
+        Map<String, Object> erpResult = step.runExternalStep(ctx, STEP_ERP_TRANSFER,
                 new TransferStepSupport.IfCall() {
                     public Map<String, Object> call() {
                         return ifClient.sendTransferToErp(erpRequest);
@@ -336,7 +346,7 @@ public class TransferService {
             return OUT_ERROR;
         }
         final Map<String, Object> req = TransferStepSupport.buildBinRequest(newRow, qty, approvalBin);
-        Map<String, Object> res = step.runExternalStep(ctx, STEP_GEMS_APPROVAL, null,
+        Map<String, Object> res = step.runExternalStep(ctx, STEP_GEMS_APPROVAL,
                 new TransferStepSupport.IfCall() {
                     public Map<String, Object> call() {
                         return ifClient.approveTransfer(req);

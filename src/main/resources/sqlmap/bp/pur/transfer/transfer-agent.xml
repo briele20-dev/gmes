@@ -50,6 +50,7 @@
                  , T.TRANS_REQBY_NM     = #{TRANS_REQBY_NM, jdbcType=VARCHAR}
                  , T.TRANS_REJT_REASON  = #{TRANS_REJT_REASON, jdbcType=VARCHAR}
                  , T.TRANS_DT           = #{TRANS_DT, jdbcType=VARCHAR}
+                 , T.EXEC_TYPE_CD       = NVL(T.EXEC_TYPE_CD, #{EXEC_TYPE_CD, jdbcType=VARCHAR})
                  , T.ETL_DT              = SYSDATE
         WHEN NOT MATCHED THEN
             INSERT (
@@ -58,7 +59,7 @@
                  , BINNUM, BASKET, LASTCODE, STATUS_NM, TRANS_REQ_DT
                  , TO_SITEID, TO_SITEID_NM, TRANS_LINE, TRANS_AREA, TO_LOCATION_NM, TRANS_QTY
                  , TO_BIN, TO_BASKET, TRANS_COST, MAXREC_DT, REQNUM
-                 , WONO, TRANS_REQBY_NM, TRANS_REJT_REASON, TRANS_DT
+                 , WONO, TRANS_REQBY_NM, TRANS_REJT_REASON, TRANS_DT, EXEC_TYPE_CD
                  , CREATE_DT, ETL_DT
             ) VALUES (
                    #{PARTREQ_OID, jdbcType=VARCHAR}
@@ -91,6 +92,7 @@
                  , #{TRANS_REQBY_NM, jdbcType=VARCHAR}
                  , #{TRANS_REJT_REASON, jdbcType=VARCHAR}
                  , #{TRANS_DT, jdbcType=VARCHAR}
+                 , #{EXEC_TYPE_CD, jdbcType=VARCHAR}
                  , SYSDATE
                  , SYSDATE
             )
@@ -108,6 +110,41 @@
         WHEN NOT MATCHED THEN
             INSERT (PARTREQ_OID, PROCESS_TYPE_CD, CREATE_DT, ETL_DT)
             VALUES (#{PARTREQ_OID, jdbcType=VARCHAR}, #{PROCESS_TYPE_CD, jdbcType=VARCHAR}, SYSDATE, SYSDATE)
+    </update>
+
+    <!--
+        STOCK_RESTORE_FCT 재고이체 원복 팩트 : ERP 역이체 성공 후 저장 (FOLLOWUP_ID 당 1건, 다시 저장해도 같은 행을 갱신)
+    -->
+    <update id="mergeStockRestore" parameterType="map">
+        MERGE INTO STOCK_RESTORE_FCT T
+        USING (SELECT #{FOLLOWUP_ID, jdbcType=VARCHAR} AS FOLLOWUP_ID FROM DUAL) S
+           ON (T.FOLLOWUP_ID = S.FOLLOWUP_ID)
+        WHEN MATCHED THEN
+            UPDATE SET
+                   T.PROCESS_ID     = #{PROCESS_ID, jdbcType=VARCHAR}
+                 , T.TRANS_QTY      = #{TRANS_QTY, jdbcType=NUMERIC}
+                 , T.TO_BIN         = #{TO_BIN, jdbcType=VARCHAR}
+                 , T.TO_BASKET      = #{TO_BASKET, jdbcType=VARCHAR}
+                 , T.TRANS_COST     = #{TRANS_COST, jdbcType=NUMERIC}
+                 , T.TO_SITEID      = #{TO_SITEID, jdbcType=VARCHAR}
+                 , T.TRANS_REQBY_NM = #{TRANS_REQBY_NM, jdbcType=VARCHAR}
+                 , T.ETL_DT         = SYSDATE
+        WHEN NOT MATCHED THEN
+            INSERT (
+                   FOLLOWUP_ID, PROCESS_ID, TRANS_QTY, TO_BIN, TO_BASKET
+                 , TRANS_COST, TO_SITEID, TRANS_REQBY_NM, CREATE_DT, ETL_DT
+            ) VALUES (
+                   #{FOLLOWUP_ID, jdbcType=VARCHAR}
+                 , #{PROCESS_ID, jdbcType=VARCHAR}
+                 , #{TRANS_QTY, jdbcType=NUMERIC}
+                 , #{TO_BIN, jdbcType=VARCHAR}
+                 , #{TO_BASKET, jdbcType=VARCHAR}
+                 , #{TRANS_COST, jdbcType=NUMERIC}
+                 , #{TO_SITEID, jdbcType=VARCHAR}
+                 , #{TRANS_REQBY_NM, jdbcType=VARCHAR}
+                 , SYSDATE
+                 , SYSDATE
+            )
     </update>
 
     <!-- 원이체 STOCK_NEW_FCT 행 : IF-04 To Bin 원복 요청 구성용 -->
@@ -254,7 +291,7 @@
              , STATUS_CD
              , RESULT_CD
              , RESULT_MSG
-             , GEMS_REQ_REASON
+             , AGENT_REJT_REASON
              , CREATE_DT
              , ETL_DT
         ) VALUES (
@@ -267,7 +304,7 @@
              , #{STATUS_CD,           jdbcType=VARCHAR}
              , #{RESULT_CD,           jdbcType=VARCHAR}
              , #{RESULT_MSG,          jdbcType=VARCHAR}
-             , #{GEMS_REQ_REASON,     jdbcType=VARCHAR}
+             , #{AGENT_REJT_REASON,   jdbcType=VARCHAR}
              , SYSDATE
              , SYSDATE
         )
@@ -278,7 +315,7 @@
            SET STATUS_CD       = #{STATUS_CD,       jdbcType=VARCHAR}
              , RESULT_CD       = #{RESULT_CD,       jdbcType=VARCHAR}
              , RESULT_MSG      = #{RESULT_MSG,      jdbcType=VARCHAR}
-             , GEMS_REQ_REASON = NVL(#{GEMS_REQ_REASON, jdbcType=VARCHAR}, GEMS_REQ_REASON)
+             , AGENT_REJT_REASON = NVL(#{AGENT_REJT_REASON, jdbcType=VARCHAR}, AGENT_REJT_REASON)
              , ETL_DT          = SYSDATE
          WHERE LOG_ID = #{LOG_ID}
     </update>
@@ -291,6 +328,7 @@
         - RESTORE_DONE_CNT    : EMS To Bin 원복 성공 건수 (후속처리 완료 건 -> 중복)
         - RESTORE_PENDING_CNT : EMS To Bin 원복 처리중/결과 미확인 건수 (후속처리 보류)
         - REJECT_CNT          : EMS 반려 건수 (기술오류로 실패한 반려는 제외 -> 다음 실행 때 재판단)
+        - REJECTED_CNT        : STATUS_CD = REJECTED 이력 건수 (후속처리는 EMS 로 반려를 보내지 않으므로 이것으로 종료 판단)
     -->
     <select id="selectPriorState" parameterType="map" resultType="map">
         SELECT MAX(CASE WHEN STEP_CD = 'ERP_TRANSFER'  AND STATUS_CD = 'SUCCESS'
@@ -305,6 +343,8 @@
                             THEN 1 ELSE 0 END), 0)                                  AS RESTORE_PENDING_CNT
              , NVL(SUM(CASE WHEN STEP_CD = 'GEMS_REJECT' AND STATUS_CD NOT IN ('ERROR', 'UNKNOWN', 'ERROR_CONFIRMED')
                             THEN 1 ELSE 0 END), 0)                                  AS REJECT_CNT
+             , NVL(SUM(CASE WHEN STATUS_CD = 'REJECTED'
+                            THEN 1 ELSE 0 END), 0)                                  AS REJECTED_CNT
              , NVL(SUM(CASE WHEN STATUS_CD = 'ERROR_CONFIRMED'
                             THEN 1 ELSE 0 END), 0)                                  AS CONFIRMED_CNT
           FROM STOCK_PROCESS_FCT
@@ -326,6 +366,8 @@
 
     <!--
         재시도 대상 : 가장 최근에 실패(ERROR / UNKNOWN)한 ERP_TRANSFER 또는 GEMS_REJECT 이력 1건
+        - GEMS_REJECT 는 신규이체만 (후속처리는 EMS 로 반려를 보내지 않는다)
+        - AGENT_REJT_REASON : GEMS_REJECT 재시도 시 다시 보낼 반려사유 (같은 처리의 가장 최근 REJECTED 이력 값)
     -->
     <select id="selectRetryTarget" parameterType="map" resultType="map">
         SELECT *
@@ -333,11 +375,15 @@
                      , PROCESS_ID
                      , FOLLOWUP_ID
                      , STEP_CD
-                     , GEMS_REQ_REASON
-                  FROM STOCK_PROCESS_FCT
+                     , (SELECT MAX(R.AGENT_REJT_REASON) KEEP (DENSE_RANK LAST ORDER BY R.LOG_ID)
+                          FROM STOCK_PROCESS_FCT R
+                         WHERE R.PROCESS_ID = P.PROCESS_ID
+                           AND R.STATUS_CD  = 'REJECTED')                           AS AGENT_REJT_REASON
+                  FROM STOCK_PROCESS_FCT P
                  WHERE PARTREQ_OID     = #{PARTREQ_OID}
                    AND PROCESS_TYPE_CD = #{PROCESS_TYPE_CD}
-                   AND STEP_CD IN ('ERP_TRANSFER', 'GEMS_REJECT')
+                   AND (STEP_CD = 'ERP_TRANSFER'
+                        OR (STEP_CD = 'GEMS_REJECT' AND PROCESS_TYPE_CD = 'NEW_TRANSFER'))
                    AND STATUS_CD IN ('ERROR', 'UNKNOWN')
                  ORDER BY LOG_ID DESC)
          WHERE ROWNUM = 1
