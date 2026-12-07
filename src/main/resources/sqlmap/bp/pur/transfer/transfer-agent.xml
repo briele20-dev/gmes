@@ -122,6 +122,7 @@
         WHEN MATCHED THEN
             UPDATE SET
                    T.PROCESS_ID     = #{PROCESS_ID, jdbcType=VARCHAR}
+                 , T.PARTREQ_OID    = #{PARTREQ_OID, jdbcType=VARCHAR}
                  , T.TRANS_QTY      = #{TRANS_QTY, jdbcType=NUMERIC}
                  , T.TO_BIN         = #{TO_BIN, jdbcType=VARCHAR}
                  , T.TO_BASKET      = #{TO_BASKET, jdbcType=VARCHAR}
@@ -131,11 +132,12 @@
                  , T.ETL_DT         = SYSDATE
         WHEN NOT MATCHED THEN
             INSERT (
-                   FOLLOWUP_ID, PROCESS_ID, TRANS_QTY, TO_BIN, TO_BASKET
+                   FOLLOWUP_ID, PROCESS_ID, PARTREQ_OID, TRANS_QTY, TO_BIN, TO_BASKET
                  , TRANS_COST, TO_SITEID, TRANS_REQBY_NM, CREATE_DT, ETL_DT
             ) VALUES (
                    #{FOLLOWUP_ID, jdbcType=VARCHAR}
                  , #{PROCESS_ID, jdbcType=VARCHAR}
+                 , #{PARTREQ_OID, jdbcType=VARCHAR}
                  , #{TRANS_QTY, jdbcType=NUMERIC}
                  , #{TO_BIN, jdbcType=VARCHAR}
                  , #{TO_BASKET, jdbcType=VARCHAR}
@@ -309,6 +311,10 @@
              , SYSDATE
         )
     </insert>
+
+    <select id="selectStockProcessStep" parameterType="long" resultType="string">
+        SELECT STEP_CD FROM STOCK_PROCESS_FCT WHERE LOG_ID = #{value}
+    </select>
 
     <update id="updateStockProcess" parameterType="map">
         UPDATE STOCK_PROCESS_FCT

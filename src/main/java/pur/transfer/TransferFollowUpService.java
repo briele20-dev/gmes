@@ -36,7 +36,7 @@ import static pur.transfer.TransferUtils.*;
  *   ORIGINAL_TRANSFER_CHECK  원이체(NEW_TRANSFER, ERP 이체 성공) 조회. 없으면 GEMS_REJECT
  *   ERP_MAPPING              원이체 변환값의 From/To 역변환 + 역이체 수량 -> STOCK_MAPPED_FCT 갱신
  *                            실패하면 GEMS_REJECT
- *   ERP_TRANSFER             [IF-6] ERP 역이체 요청
+ *   ERP_TRANSFER             [IF-7] ERP 역이체 요청
  *                            실패 응답 -> 응답 메시지(없으면 메시지 마스터 문구)로 GEMS_REJECT
  *   GEMS_RESTORE             [IF-4] EMS To Bin 원복 요청
  *   GEMS_REJECT              [IF-3] EMS 반려
@@ -197,17 +197,18 @@ public class TransferFollowUpService {
             step.recordIntakeError(ctx, e);
             return OUT_ERROR;
         }
-        step.insertLog(ctx, STEP_INTAKE, STATUS_SUCCESS, null, null, null);
+        Long intakeLogId = step.insertLog(ctx, STEP_INTAKE, STATUS_IN_PROGRESS, null, null, null);   // IF-06 : P 처리중
+        step.updateLog(ctx, intakeLogId, STATUS_SUCCESS, null, null, null);
 
         /* ---------- ORIGINAL_TRANSFER_CHECK : 원이체 존재여부 ---------- */
         Long logId = step.insertLog(ctx, STEP_ORIGINAL_TRANSFER_CHECK, STATUS_IN_PROGRESS, null, null, null);
         Map<String, Object> original = repository.selectOriginalTransfer(oid);
         if (original == null) {
             String reason = step.message(MSG_CD_ORIGINAL_NOT_FOUND, DEFAULT_MSG_ORIGINAL_NOT_FOUND);
-            step.updateLog(logId, STATUS_REJECTED, null, "ERP 이체 성공한 신규이체(NEW_TRANSFER) 이력 없음 (" + reason + ")", reason);
+            step.updateLog(ctx, logId, STATUS_REJECTED, null, "ERP 이체 성공한 신규이체(NEW_TRANSFER) 이력 없음 (" + reason + ")", reason);
             return step.rejectOrRecord(ctx, reason);   // 후속 건 : EMS 전송 안 함, 이력에만 저장
         }
-        step.updateLog(logId, STATUS_SUCCESS, null, "원이체 PROCESS_ID=" + original.get(PROCESS_ID), null);
+        step.updateLog(ctx, logId, STATUS_SUCCESS, null, "원이체 PROCESS_ID=" + original.get(PROCESS_ID), null);
 
         /* ---------- ERP_MAPPING : From/To 역변환 + 역이체 수량 ---------- */
         logId = step.insertLog(ctx, STEP_ERP_MAPPING, STATUS_IN_PROGRESS, null, null, null);
@@ -218,15 +219,15 @@ public class TransferFollowUpService {
         } catch (RuntimeException e) {
             LOG.error("[FOLLOW-UP] 역이체 변환 실패 PARTREQ_OID={}", oid, e);
             String reason = step.message(MSG_CD_MAPPING_FAIL, DEFAULT_MSG_MAPPING_FAIL);
-            step.updateLog(logId, STATUS_REJECTED, null, e.getMessage(), reason);
+            step.updateLog(ctx, logId, STATUS_REJECTED, null, e.getMessage(), reason);
             return step.rejectOrRecord(ctx, reason);   // 후속 건 : EMS 전송 안 함, 이력에만 저장
         }
-        step.updateLog(logId, STATUS_SUCCESS, null,
+        step.updateLog(ctx, logId, STATUS_SUCCESS, null,
                 "역이체 " + reverse.get(PI_FWER) + "/" + reverse.get(PI_FLGO) + " -> "
                         + reverse.get(PI_TWER) + "/" + reverse.get(PI_TLGO)
                         + ", 수량=" + plain(toDecimal(reverse.get(PI_MENGE))), null);
 
-        /* ---------- ERP_TRANSFER : [IF-6] ERP 역이체 요청 ---------- */
+        /* ---------- ERP_TRANSFER : [IF-7] ERP 역이체 요청 ---------- */
         final Map<String, Object> erpRequest = TransferService.toErpRequest(reverse);
         Map<String, Object> erpResult = step.runExternalStep(ctx, STEP_ERP_TRANSFER,
                 new TransferStepSupport.IfCall() {
@@ -281,7 +282,7 @@ public class TransferFollowUpService {
     }
 
     /**
-     * STOCK_RESTORE_FCT 저장 : [IF-6] ERP 역이체 응답 성공 시점.
+     * STOCK_RESTORE_FCT 저장 : [IF-7] ERP 역이체 응답 성공 시점.
      * 저장 실패가 원복(EMS) 진행을 막지 않도록 로그만 남긴다 (FOLLOWUP_ID 로 다시 저장해도 같은 행 갱신).
      */
     private void saveRestoreFact(Map<String, Object> ctx, String oid, BigDecimal qty) {
@@ -290,6 +291,7 @@ public class TransferFollowUpService {
             Map<String, Object> row = new HashMap<String, Object>();
             row.put(FOLLOWUP_ID, ctx.get(FOLLOWUP_ID));
             row.put(PROCESS_ID, ctx.get(PROCESS_ID));
+            row.put(PARTREQ_OID, oid);
             row.put(TRANS_QTY, qty);
             if (newRow != null) {
                 // 원복(IF-4) 때 보내는 변경 Bin (세 번째 자리 8). 변환 불가면 저장하지 않고(NULL) 원복 단계에서 오류 처리
