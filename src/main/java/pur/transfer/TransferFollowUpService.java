@@ -292,7 +292,12 @@ public class TransferFollowUpService {
             row.put(PROCESS_ID, ctx.get(PROCESS_ID));
             row.put(TRANS_QTY, qty);
             if (newRow != null) {
-                row.put(TO_BIN, newRow.get(TO_BIN));
+                // 원복(IF-4) 때 보내는 변경 Bin (세 번째 자리 8). 변환 불가면 저장하지 않고(NULL) 원복 단계에서 오류 처리
+                try {
+                    row.put(TO_BIN, TransferStepSupport.toApprovalBin(str(newRow.get(TO_BIN))));
+                } catch (IllegalArgumentException e) {
+                    LOG.warn("[FOLLOW-UP] 변경 Bin 계산 불가 TO_BIN={}", newRow.get(TO_BIN));
+                }
                 row.put(TO_BASKET, newRow.get(TO_BASKET));
                 row.put(TRANS_COST, newRow.get(TRANS_COST));
                 row.put(TO_SITEID, newRow.get(TO_SITEID));
