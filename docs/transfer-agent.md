@@ -39,7 +39,8 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | 3 | 이체 반려 요청 | Agent → EMS | 반려 발생 시 | `rejectTransfer()` | PARTREQ_OID, TRANS_REJT_REASON(반려사유) |
 | 4 | To Bin 원복 요청 | Agent → EMS | ERP 재고 역이체 성공 후 | `restoreToBin()` | Bin 요청 필드 (아래) |
 | 5 | 후속처리(반품, 택배 0건) 대상 조회 | Agent → EMS | 1분 주기 | `getFollowUpTargets()` | 없음 |
-| 6 | 이체요청 정보 전달 (이체 / 역이체) | Agent → ERP | 가용재고 확인 후 / 원이체 역변환 후 | `sendTransferToErp()` | PARTREQ_OID, PI_* 필드 |
+| 6 | Agent 처리상태 입력 요청 | Agent → EMS | 상태 이력(STOCK_PROCESS_FCT) 등록/갱신 시 (5.5-1) | `sendAgentStatus()` | PARTREQ_OID, AGENT_STATUS(P 처리중 / Y 처리완료 / F 처리실패) |
+| 7 | 이체요청 정보 전달 (이체 / 역이체) | Agent → ERP | 가용재고 확인 후 / 원이체 역변환 후 | `sendTransferToErp()` | PARTREQ_OID, PI_* 필드 |
 
 **2·4번 IF Bin 요청 필드** (`BIN_REQUEST_FIELDS`)
 
