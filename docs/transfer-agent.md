@@ -91,7 +91,11 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 - `STOCK_MAPPED_FCT`는 처리(PROCESS_ID)를 시작할 때 헤더 행(PROCESS_ID, PARTREQ_OID)을 먼저 만들고, ERP_MAPPING 단계에서 PI_* 컬럼을 채웁니다.
 - `STOCK_MAPPED_FCT`의 컬럼 순서는 PROCESS_ID, PARTREQ_OID, FOLLOWUP_ID, PROCESS_TYPE_CD, PI_* 입니다 (`FROM_SITEID_NM`, `FROM_SITEID` 컬럼은 제거했습니다).
 - `STOCK_NEW_FCT.EXEC_TYPE_CD`(TRANS_DT 다음 컬럼)는 실행유형입니다. 스케줄러 실행은 `BATCH`, 챗봇의 즉시 실행 요청(`POST .../run`)은 `MANUAL`로 저장합니다. 최초 적재 값을 유지합니다.
-- `STOCK_RESTORE_FCT`는 FOLLOWUP_ID 당 1건입니다. 컬럼은 PROCESS_ID, PARTREQ_OID(EMS 식별키), TRANS_QTY(역이체 수량), TO_BIN(원복 때 보내는 변경 Bin, 세 번째 자리 8), TO_BASKET, TRANS_COST, TO_SITEID, TRANS_REQBY_NM(TO_BASKET 이하는 원이체 `STOCK_NEW_FCT` 값)이며, ERP 역이체 응답이 성공일 때 저장합니다.
+- `STOCK_RESTORE_FCT`는 FOLLOWUP_ID 당 1건이며, 후속처리의 ERP 역이체(`ERP_TRANSFER`)가 성공한 뒤 저장합니다.
+  - FOLLOWUP_ID, PARTREQ_OID, PROCESS_ID: 역이체 `STOCK_MAPPED_FCT` 행의 같은 컬럼 값
+  - TRANS_QTY: 역이체 수량, TO_BIN: 원복(IF-04) 때 보내는 변경 Bin(세 번째 자리 8)
+  - TO_SITEID: `STOCK_NEW_FCT.LOCATION`과 같은 `GEMS_LOCATION`을 가진 `STOCK_CODE_MAP_MST.GEMS_TO_SITEID` 코드. 매핑이 없거나 값이 여러 개면 적재 실패로 보고 IF-04를 보내지 않습니다(마스터를 고치면 다음 실행 때 다시 처리).
+  - TO_BASKET, TRANS_COST, TRANS_REQBY_NM: 원이체 `STOCK_NEW_FCT` 값
 - `STOCK_CODE_MAP_MST`는 CREATE_DT/ETL_DT 대신 REGR_ID, REG_DTTM, MODR_ID, MOD_DTTM 을 씁니다(마스터 등록자와 수정자 관리용, Agent는 읽기만 합니다).
 - 1번 IF 응답 필드는 `STOCK_NEW_FCT` 컬럼과 같습니다(`PROCESS_TYPE_CD`는 Agent가 `NEW_TRANSFER`로 채웁니다).
 

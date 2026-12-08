@@ -496,6 +496,13 @@
          WHERE GEMS_LOCATION = #{GEMS_LOCATION}
     </select>
 
+    <!-- STOCK_NEW_FCT.LOCATION(GEMS_LOCATION)과 매핑되는 To 사업장 코드 : STOCK_RESTORE_FCT.TO_SITEID -->
+    <select id="selectToSiteidByLocation" parameterType="map" resultType="map">
+        SELECT DISTINCT GEMS_TO_SITEID
+          FROM STOCK_CODE_MAP_MST
+         WHERE GEMS_LOCATION = #{GEMS_LOCATION}
+    </select>
+
     <!-- To 사업장 코드(GEMS_TO_SITEID)로 ERP 창고/사업장 조회 : PI_TWER(ERP_PLANT), PI_TLGO(ERP_SL) -->
     <select id="selectCodeMapBySiteid" parameterType="map" resultType="map">
         SELECT DISTINCT ERP_PLANT

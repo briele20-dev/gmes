@@ -293,24 +293,33 @@ public class TransferFollowUpService {
      */
     private boolean saveRestoreFact(Map<String, Object> ctx, String oid, BigDecimal qty) {
         try {
-            Map<String, Object> newRow = repository.selectNewByOid(oid);
-            Map<String, Object> row = new HashMap<String, Object>();
-            row.put(FOLLOWUP_ID, ctx.get(FOLLOWUP_ID));
-            row.put(PROCESS_ID, ctx.get(PROCESS_ID));
-            row.put(PARTREQ_OID, oid);
-            row.put(TRANS_QTY, qty);
-            if (newRow != null) {
-                // 원복(IF-4) 때 보내는 변경 Bin (세 번째 자리 8). 변환 불가면 저장하지 않고(NULL) 원복 단계에서 오류 처리
-                try {
-                    row.put(TO_BIN, TransferStepSupport.toApprovalBin(str(newRow.get(TO_BIN))));
-                } catch (IllegalArgumentException e) {
-                    LOG.warn("[FOLLOW-UP] 변경 Bin 계산 불가 TO_BIN={}", newRow.get(TO_BIN));
-                }
-                row.put(TO_BASKET, newRow.get(TO_BASKET));
-                row.put(TRANS_COST, newRow.get(TRANS_COST));
-                row.put(TO_SITEID, newRow.get(TO_SITEID));
-                row.put(TRANS_REQBY_NM, newRow.get(TRANS_REQBY_NM));
+            // FOLLOWUP_ID / PARTREQ_OID / PROCESS_ID : 역이체 STOCK_MAPPED_FCT 행
+            Map<String, Object> mapped = repository.selectMappedByProcessId(str(ctx.get(PROCESS_ID)));
+            if (mapped == null) {
+                throw new IllegalStateException("STOCK_MAPPED_FCT 데이터 없음 PROCESS_ID=" + ctx.get(PROCESS_ID));
             }
+            Map<String, Object> newRow = repository.selectNewByOid(oid);
+            if (newRow == null) {
+                throw new IllegalStateException("STOCK_NEW_FCT 원이체 데이터 없음 PARTREQ_OID=" + oid);
+            }
+            Map<String, Object> row = new HashMap<String, Object>();
+            row.put(FOLLOWUP_ID, mapped.get(FOLLOWUP_ID));
+            row.put(PARTREQ_OID, mapped.get(PARTREQ_OID));
+            row.put(PROCESS_ID, mapped.get(PROCESS_ID));
+            row.put(TRANS_QTY, qty);
+            // TO_SITEID : STOCK_NEW_FCT.LOCATION 과 매핑되는 STOCK_CODE_MAP_MST.GEMS_TO_SITEID (없거나 여러 개면 예외)
+            String location = str(newRow.get(LOCATION));
+            row.put(TO_SITEID, TransferService.pickCodeMap(
+                    repository.selectToSiteidByLocation(location), GEMS_LOCATION, location).get(GEMS_TO_SITEID));
+            // TO_BIN : 원복(IF-04) 때 보내는 변경 Bin (세 번째 자리 8). 변환 불가면 NULL 로 저장하고 원복 단계에서 오류 처리
+            try {
+                row.put(TO_BIN, TransferStepSupport.toApprovalBin(str(newRow.get(TO_BIN))));
+            } catch (IllegalArgumentException e) {
+                LOG.warn("[FOLLOW-UP] 변경 Bin 계산 불가 TO_BIN={}", newRow.get(TO_BIN));
+            }
+            row.put(TO_BASKET, newRow.get(TO_BASKET));
+            row.put(TRANS_COST, newRow.get(TRANS_COST));
+            row.put(TRANS_REQBY_NM, newRow.get(TRANS_REQBY_NM));
             repository.mergeRestore(row);
             return true;
         } catch (RuntimeException e) {

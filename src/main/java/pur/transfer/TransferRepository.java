@@ -204,6 +204,13 @@ public class TransferRepository {
         return sqlSession.selectList(NS + "selectCodeMapByLocation", param);
     }
 
+    /** STOCK_CODE_MAP_MST : EMS From 창고 코드(GEMS_LOCATION) 와 매핑되는 To 사업장 코드(GEMS_TO_SITEID) (STOCK_RESTORE_FCT.TO_SITEID) */
+    public List<Map<String, Object>> selectToSiteidByLocation(String gemsLocation) {
+        Map<String, Object> param = new HashMap<String, Object>();
+        param.put(TransferConst.GEMS_LOCATION, gemsLocation);
+        return sqlSession.selectList(NS + "selectToSiteidByLocation", param);
+    }
+
     /** STOCK_CODE_MAP_MST : EMS To 사업장 코드(GEMS_TO_SITEID) -> ERP 창고/사업장 (ERP_PLANT, ERP_SL) */
     public List<Map<String, Object>> selectCodeMapBySiteid(String gemsToSiteid) {
         Map<String, Object> param = new HashMap<String, Object>();
