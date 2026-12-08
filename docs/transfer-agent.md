@@ -37,7 +37,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | 1 | 재고 이체 청구목록 조회 | Agent → EMS | 수동 실행 | `getTransferRequestList()` | 없음 |
 | 2 | To Bin 변경 및 이체승인 | Agent → EMS | ERP 재고 이체 성공 후 | `approveTransfer()` | Bin 요청 필드 (아래) |
 | 3 | 이체 반려 요청 | Agent → EMS | 반려 발생 시 | `rejectTransfer()` | PARTREQ_OID, TRANS_REJT_REASON(반려사유) |
-| 4 | To Bin 원복 요청 | Agent → EMS | ERP 재고 역이체 성공 후 | `restoreToBin()` | Bin 요청 필드 (아래) |
+| 4 | EMS 재고 원복 요청 | Agent → EMS | 반품, 택배 0수량 건의 ERP 재고 역이체 성공 후, `STOCK_RESTORE_FCT` 적재 후 | `restoreToBin()` | Bin 요청 필드 (아래) |
 | 5 | 후속처리(반품, 택배 0건) 대상 조회 | Agent → EMS | 1분 주기 | `getFollowUpTargets()` | 없음 |
 | 6 | Agent 처리상태 입력 요청 | Agent → EMS | 상태 이력(STOCK_PROCESS_FCT) 등록/갱신 시 (5.5-1) | `sendAgentStatus()` | PARTREQ_OID, AGENT_STATUS(P 처리중 / Y 처리완료 / F 처리실패) |
 | 7 | 이체요청 정보 전달 (이체 / 역이체) | Agent → ERP | 가용재고 확인 후 / 원이체 역변환 후 | `sendTransferToErp()` | PARTREQ_OID, PI_* 필드 |
@@ -68,7 +68,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | `STOCK_FU_FCT` | 재고이체 후속 팩트. 반품, 택배 0건 후속처리 (5번 IF 응답) | FOLLOWUP_ID |
 | `STOCK_MAPPED_FCT` | ERP 변환 데이터(처리 단위 헤더). 7번 IF로 보내는 PI_* 필드 | PROCESS_ID |
 | `STOCK_PROCESS_FCT` | 단계별 상태 이력 | LOG_ID |
-| `STOCK_RESTORE_FCT` | 재고이체 원복 팩트. 후속처리에서 [IF-7] ERP 역이체가 성공하면 저장 | FOLLOWUP_ID |
+| `STOCK_RESTORE_FCT` | 재고이체 원복 팩트. 후속처리에서 [IF-7] ERP 역이체가 성공하면 저장. 적재가 끝나야 IF-04(EMS 재고 원복 요청)를 호출 | FOLLOWUP_ID |
 | `STOCK_FIELD_MAP_MST` | ERP 필드 ← EMS 필드 매핑 | ERP_FIELD_NM |
 | `STOCK_CODE_MAP_MST` | (EMS From 창고, EMS To 사업장) → (ERP 창고, ERP 사업장) | GEMS_LOCATION, GEMS_TO_SITEID |
 | `STOCK_MSG_MAP_MST` | 반려 메시지 문구 | MSG_TYPE_CD, MSG_CD |
@@ -122,7 +122,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | ERP_TRANSFER | ERP 이체, 역이체 |
 | GEMS_APPROVAL | EMS To Bin 변경 및 이체승인 |
 | ORIGINAL_TRANSFER_CHECK | 후속 건 발생 시 원이체 존재여부 확인 |
-| GEMS_RESTORE | EMS To Bin 원복 |
+| GEMS_RESTORE | EMS 재고 원복 요청 (IF-04) |
 | GEMS_REJECT | EMS 반려 |
 
 **STATUS_CD 처리상태**
@@ -341,7 +341,7 @@ ERP 이체(신규이체)와 ERP 역이체(후속처리)가 위 표의 "반려 �
 | ERROR_CONFIRMED 이력 있음 | 재시도 초과로 종료된 건. 대상 아님 (반려하지 않음) | SKIP |
 | To Bin 원복 성공, 또는 반려 성공 이력 있음 | 중복. 대상 아님 (반려하지 않음) | DUPLICATE |
 | ERP 역이체 또는 To Bin 원복이 IN_PROGRESS로 남음 | 처리중. 보류 (수동 확인) | HOLD |
-| ERP 역이체 성공, To Bin 원복 미완료 | 같은 PROCESS_ID로 `GEMS_RESTORE`만 재시도 | RESUME |
+| ERP 역이체 성공, 원복 미완료 | 같은 PROCESS_ID로 `STOCK_RESTORE_FCT` 적재(다시 저장해도 같은 행 갱신)부터 `GEMS_RESTORE`까지 재시도 | RESUME |
 | 직전 `ERP_TRANSFER`(역이체) 또는 `GEMS_REJECT`가 ERROR / UNKNOWN | 같은 PROCESS_ID로 그 단계만 재시도 | RESUME |
 | 그 외 | 새 FOLLOWUP_ID, PROCESS_ID로 처리 | RESTORED / REJECT 등 |
 
@@ -360,7 +360,7 @@ ERP_MAPPING              원이체 STOCK_MAPPED_FCT 값 기준으로 From/To 역
 ERP_TRANSFER             7번 IF: ERP 역이체 요청                          SUCCESS / ERROR / UNKNOWN
                          ERP가 실패로 응답 → GEMS_REJECT (반려사유 = 응답 메시지, 없으면 REVERSE_FAIL 문구)
   ↓
-GEMS_RESTORE             4번 IF: EMS To Bin 원복 요청                     SUCCESS / ERROR / UNKNOWN
+GEMS_RESTORE             4번 IF: EMS 재고 원복 요청 (STOCK_RESTORE_FCT 적재 후)                    SUCCESS / ERROR / UNKNOWN
 ```
 
 - **역변환 기준**: 원이체 때 ERP에 실제로 보낸 값(`STOCK_MAPPED_FCT`)을 뒤집습니다. 마스터를 다시 조회하지 않으므로, 원이체 이후 코드 매핑이 바뀌어도 원이체와 정확히 반대로 움직입니다.

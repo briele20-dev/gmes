@@ -242,9 +242,11 @@ public class TransferFollowUpService {
         }
 
         /* ---------- STOCK_RESTORE_FCT : 역이체 성공 시 원복 팩트 저장 ---------- */
-        saveRestoreFact(ctx, oid, toDecimal(reverse.get(PI_MENGE)));
+        if (!saveRestoreFact(ctx, oid, toDecimal(reverse.get(PI_MENGE)))) {
+            return OUT_ERROR;   // 적재 실패 -> IF-04 호출 안 함, 다음 실행 때 적재부터 재처리 (resumeRestore)
+        }
 
-        /* ---------- GEMS_RESTORE : [IF-4] EMS To Bin 원복 ---------- */
+        /* ---------- GEMS_RESTORE : [IF-04] ERP 역이체 성공 + STOCK_RESTORE_FCT 적재 후 EMS 재고 원복 요청 ---------- */
         return restore(ctx, oid, toDecimal(reverse.get(PI_MENGE)), OUT_RESTORED);
     }
 
@@ -277,15 +279,19 @@ public class TransferFollowUpService {
         if (!STATUS_SUCCESS.equals(erpResult.get(STATUS_CD))) {
             return step.rejectOnStepFailure(ctx, erpResult, MSG_CD_REVERSE_FAIL, DEFAULT_MSG_REVERSE_FAIL);
         }
-        saveRestoreFact(ctx, oid, toDecimal(mapped.get(PI_MENGE)));
+        if (!saveRestoreFact(ctx, oid, toDecimal(mapped.get(PI_MENGE)))) {
+            return OUT_ERROR;
+        }
         return restore(ctx, oid, toDecimal(mapped.get(PI_MENGE)), OUT_RESUME);
     }
 
     /**
      * STOCK_RESTORE_FCT 저장 : [IF-7] ERP 역이체 응답 성공 시점.
-     * 저장 실패가 원복(EMS) 진행을 막지 않도록 로그만 남긴다 (FOLLOWUP_ID 로 다시 저장해도 같은 행 갱신).
+     * IF-04(EMS 재고 원복 요청)는 이 적재가 끝난 뒤에만 호출한다. 적재에 실패하면 false 를 돌려주고,
+     * 원복 요청은 보내지 않는다 (ERP 역이체는 끝났으므로 다음 실행 때 resumeRestore 가 적재부터 다시 한다.
+     * FOLLOWUP_ID 로 다시 저장해도 같은 행을 갱신한다).
      */
-    private void saveRestoreFact(Map<String, Object> ctx, String oid, BigDecimal qty) {
+    private boolean saveRestoreFact(Map<String, Object> ctx, String oid, BigDecimal qty) {
         try {
             Map<String, Object> newRow = repository.selectNewByOid(oid);
             Map<String, Object> row = new HashMap<String, Object>();
@@ -306,8 +312,10 @@ public class TransferFollowUpService {
                 row.put(TRANS_REQBY_NM, newRow.get(TRANS_REQBY_NM));
             }
             repository.mergeRestore(row);
+            return true;
         } catch (RuntimeException e) {
-            LOG.error("[FOLLOW-UP] STOCK_RESTORE_FCT 저장 실패 FOLLOWUP_ID={}", ctx.get(FOLLOWUP_ID), e);
+            LOG.error("[FOLLOW-UP] STOCK_RESTORE_FCT 저장 실패 -> IF-04 원복 요청 보류 FOLLOWUP_ID={}", ctx.get(FOLLOWUP_ID), e);
+            return false;
         }
     }
 
@@ -325,7 +333,7 @@ public class TransferFollowUpService {
     }
 
     /**
-     * GEMS_RESTORE : [IF-4] To Bin 원복 요청.
+     * GEMS_RESTORE : [IF-04] EMS 재고 원복 요청 (반품 / 택배 0수량 건의 ERP 역이체 성공, STOCK_RESTORE_FCT 적재 후).
      * 원이체 STOCK_NEW_FCT 값에 역이체 수량과 '변경한 To Bin'(세 번째 자리 8) 을 담아 보낸다.
      * 원복 실패는 반려하지 않는다 (ERP 역이체가 이미 끝났으므로) -> 다음 실행 때 원복만 재시도.
      */
