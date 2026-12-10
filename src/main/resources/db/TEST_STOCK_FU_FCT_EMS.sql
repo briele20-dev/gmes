@@ -6,6 +6,9 @@
 --   EMS 연동 완료 후 테이블과 관련 코드 삭제.
 -- =====================================================================
 
+-- 0. 이전에 만든 테스트 테이블이 있으면 삭제 후 다시 생성
+-- DROP TABLE STOCK_FU_FCT_EMS;
+
 -- 1. 5번 IF 응답 필드와 같은 컬럼 구조
 --    PK, NOT NULL 없음 : 같은 응답 안의 중복(PARTREQ_OID) 케이스도 테스트하기 위함
 --    (FOLLOWUP_ID, PROCESS_TYPE_CD 는 Agent 가 채번/판단하므로 두지 않는다)
@@ -24,20 +27,38 @@ CREATE TABLE STOCK_FU_FCT_EMS (
 );
 
 -- =====================================================================
+-- 1-1. 코드 매핑 시드 : 후속처리 원복 팩트(STOCK_RESTORE_FCT.TO_SITEID)는
+--      STOCK_NEW_FCT.LOCATION 과 매핑되는 STOCK_CODE_MAP_MST.GEMS_TO_SITEID 로 저장한다.
+--      (TEST_STOCK_NEW_FCT_EMS.sql 을 먼저 실행했다면 이미 있다)
+-- =====================================================================
+INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL, REGR_ID, REG_DTTM)
+SELECT 'WH01', 'SL01', '1000', '1100', 'TEST', SYSDATE FROM DUAL
+ WHERE NOT EXISTS (SELECT 1 FROM STOCK_CODE_MAP_MST
+                    WHERE GEMS_LOCATION = 'WH01' AND GEMS_TO_SITEID = 'SL01'
+                      AND ERP_PLANT = '1000' AND ERP_SL = '1100');
+
+-- =====================================================================
 -- 2. 원이체 이력 시드 (ERP 이체 성공 상태를 직접 만든다)
 --    후속처리는 "NEW_TRANSFER + ERP_TRANSFER SUCCESS" 원이체가 있어야 진행된다.
 --    ERP 연동 없이 테스트하기 위해 원이체 변환값/성공 이력을 직접 넣는다.
---    TEST-FU-001 : 원이체 50 (WH01/1100 -> SL01/1100 가정 : FWER 1000 FLGO 1100, TWER 2000 TLGO 2100)
+--    TEST-FU-001 : 원이체 50 (FWER 1000 FLGO 1100 -> TWER 2000 TLGO 2100 가정)
+--    STOCK_NEW_FCT 시드는 후속처리가 읽는 값(LOCATION, TO_BIN, TO_BASKET, TRANS_COST, TRANS_REQBY_NM)을 채운다.
 --    TEST-FU-002 : 원이체 30
 --    TEST-FU-003 : 원이체 20
 --    TEST-FU-004 : 원이체 없음 (시드 안 함)
 -- =====================================================================
-INSERT INTO STOCK_NEW_FCT (PARTREQ_OID, PROCESS_TYPE_CD, LOCATION, ITEMNUM, TRANS_QTY, TO_SITEID, TO_BIN, TRANS_REQBY_NM, CREATE_DT, ETL_DT)
-VALUES ('TEST-FU-001', 'NEW_TRANSFER', 'WH01', 'MAT-0101', 50, 'SL01', 'TB-11-1-01', '홍길동', SYSDATE, SYSDATE);
-INSERT INTO STOCK_NEW_FCT (PARTREQ_OID, PROCESS_TYPE_CD, LOCATION, ITEMNUM, TRANS_QTY, TO_SITEID, TO_BIN, TRANS_REQBY_NM, CREATE_DT, ETL_DT)
-VALUES ('TEST-FU-002', 'NEW_TRANSFER', 'WH01', 'MAT-0102', 30, 'SL01', 'TB-11-1-02', '홍길동', SYSDATE, SYSDATE);
-INSERT INTO STOCK_NEW_FCT (PARTREQ_OID, PROCESS_TYPE_CD, LOCATION, ITEMNUM, TRANS_QTY, TO_SITEID, TO_BIN, TRANS_REQBY_NM, CREATE_DT, ETL_DT)
-VALUES ('TEST-FU-003', 'NEW_TRANSFER', 'WH01', 'MAT-0103', 20, 'SL01', 'TB-11-1-03', '홍길동', SYSDATE, SYSDATE);
+INSERT INTO STOCK_NEW_FCT (PARTREQ_OID, PROCESS_TYPE_CD, LOCATION, ITEMNUM, TRANS_QTY, TO_SITEID, TO_BIN, TO_BASKET,
+       TRANS_COST, TRANS_REQBY_NM, EXEC_TYPE_CD, CREATE_DT, ETL_DT)
+VALUES ('TEST-FU-001', 'NEW_TRANSFER', 'WH01', 'MAT-0101', 50, 'SL01', 'TB-11-1-01', 'TBK-01',
+        1500.5, '홍길동', 'BATCH', SYSDATE, SYSDATE);
+INSERT INTO STOCK_NEW_FCT (PARTREQ_OID, PROCESS_TYPE_CD, LOCATION, ITEMNUM, TRANS_QTY, TO_SITEID, TO_BIN, TO_BASKET,
+       TRANS_COST, TRANS_REQBY_NM, EXEC_TYPE_CD, CREATE_DT, ETL_DT)
+VALUES ('TEST-FU-002', 'NEW_TRANSFER', 'WH01', 'MAT-0102', 30, 'SL01', 'TB-11-1-02', 'TBK-02',
+        1500.5, '홍길동', 'BATCH', SYSDATE, SYSDATE);
+INSERT INTO STOCK_NEW_FCT (PARTREQ_OID, PROCESS_TYPE_CD, LOCATION, ITEMNUM, TRANS_QTY, TO_SITEID, TO_BIN, TO_BASKET,
+       TRANS_COST, TRANS_REQBY_NM, EXEC_TYPE_CD, CREATE_DT, ETL_DT)
+VALUES ('TEST-FU-003', 'NEW_TRANSFER', 'WH01', 'MAT-0103', 20, 'SL01', 'TB-11-1-03', 'TBK-03',
+        1500.5, '홍길동', 'BATCH', SYSDATE, SYSDATE);
 
 INSERT INTO STOCK_MAPPED_FCT (PROCESS_ID, PARTREQ_OID, PROCESS_TYPE_CD, PI_FWER, PI_FLGO, PI_TWER, PI_TLGO, PI_MATNR, PI_MENGE,
        PI_BWTAR, PI_EKGRP, PI_EKORG, PI_ZZPURCHASER_ID, CREATE_DT, ETL_DT)
@@ -94,8 +115,9 @@ COMMIT;
 --   후속처리 이력이 남아 있으면 다음 실행 때 종료/보류/재시도로 분기된다.
 --   스케줄이 켜져 있으면(1분 주기) 같은 테이블을 계속 다시 읽으므로
 --   한 번만 돌려 보려면 실행 후 STOCK_FU_FCT_EMS 를 비우거나 스케줄을 끈다.
---   FK 순서 : 자식(PROCESS, MAPPED, FU) -> 부모(NEW)
+--   FK 순서 : 자식(RESTORE, PROCESS, MAPPED, FU) -> 부모(NEW)
 -- =====================================================================
+-- DELETE FROM STOCK_RESTORE_FCT WHERE PARTREQ_OID LIKE 'TEST-FU-%';
 -- DELETE FROM STOCK_PROCESS_FCT WHERE PARTREQ_OID LIKE 'TEST-FU-%';
 -- DELETE FROM STOCK_MAPPED_FCT  WHERE PARTREQ_OID LIKE 'TEST-FU-%';
 -- DELETE FROM STOCK_FU_FCT      WHERE PARTREQ_OID LIKE 'TEST-FU-%';
@@ -114,6 +136,8 @@ COMMIT;
 --  WHERE PARTREQ_OID LIKE 'TEST-FU-%'
 --  ORDER BY LOG_ID;
 -- SELECT * FROM STOCK_MAPPED_FCT WHERE PARTREQ_OID LIKE 'TEST-FU-%' ORDER BY PROCESS_ID;
+-- ERP 역이체 성공 후 적재되는 원복 팩트 (FOLLOWUP_ID/PARTREQ_OID/PROCESS_ID 는 STOCK_MAPPED_FCT 값, TO_SITEID 는 코드 매핑 값)
+-- SELECT * FROM STOCK_RESTORE_FCT WHERE PARTREQ_OID LIKE 'TEST-FU-%';
 
 -- =====================================================================
 -- EMS 연동 완료 후 삭제
