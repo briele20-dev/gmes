@@ -108,7 +108,7 @@ public final class TransferConst {
     public static final String STATUS_CD           = "STATUS_CD";
     public static final String RESULT_CD           = "RESULT_CD";           // 외부 응답코드
     public static final String RESULT_MSG          = "RESULT_MSG";          // 외부 응답메시지
-    public static final String AGENT_REJT_REASON   = "AGENT_REJT_REASON";   // Agent 작성 반려사유 (STATUS_CD=REJECTED 이력만)
+    public static final String AGENT_REJT_REASON   = "AGENT_REJT_REASON";   // Agent 작성 반려사유 (REJECTED / ERROR 이력에 저장)
     /* ----- IF-06 Agent 처리상태 입력 요청 ----- */
     public static final String AGENT_STATUS            = "AGENT_STATUS";   // 요청 필드 : 처리 상태
     public static final String AGENT_STATUS_PROCESSING = "P";              // 처리 중

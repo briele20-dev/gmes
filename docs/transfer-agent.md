@@ -243,7 +243,7 @@ ERP에는 `ERP_REQUEST_FIELDS`에 정의한 `PARTREQ_OID`와 PI_* 필드 10개�
 | 요청 후 응답 대기 중 타임아웃 (상대 처리 여부를 모름) | UNKNOWN | 아니요 (다음 배치 때 재시도) |
 
 - 응답의 `RESULT_CD`, `RESULT_MSG`를 이력에 저장합니다.
-- `AGENT_REJT_REASON`은 Agent가 작성한 반려사유(담당자에게 전송할 문구)이며 `STATUS_CD = REJECTED`인 이력에만 저장합니다. 그 외 이력에서는 비워 둡니다.
+- `AGENT_REJT_REASON`은 Agent가 작성한 반려사유(담당자에게 전송할 문구)이며 반려(`REJECTED`) 이력과 기술 오류(`ERROR`) 이력에 저장합니다. 기술 오류는 오류 메시지(`RESULT_MSG`, 없으면 "기술 오류")를 저장합니다. 그 외 이력에서는 비워 둡니다.
   - 신규이체: REJECTED 이력을 남긴 뒤 같은 사유로 EMS 반려(`GEMS_REJECT`)를 보냅니다.
   - 후속처리(반품, 택배 0개): EMS로 반려를 보내지 않고 REJECTED 이력에만 저장합니다. 중복 판단은 REJECTED 이력(`REJECTED_CNT`)으로 합니다.
 - 상태 갱신 자체가 실패하면 `IN_PROGRESS`가 남습니다. ERP_TRANSFER, GEMS_RESTORE라면 다음 실행 때 보류 대상이 되므로 이중 처리를 막을 수 있습니다.

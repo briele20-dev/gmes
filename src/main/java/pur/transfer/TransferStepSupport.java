@@ -67,10 +67,24 @@ public class TransferStepSupport {
         log.put(STATUS_CD, statusCd);
         log.put(RESULT_CD, resultCd);
         log.put(RESULT_MSG, cut(resultMsg));
-        log.put(AGENT_REJT_REASON, cut(agentRejtReason));
+        log.put(AGENT_REJT_REASON, cut(rejectReasonOf(statusCd, resultMsg, agentRejtReason)));
         Long logId = repository.insertProcessLog(log);
         notifyAgentStatus(ctx, stepCd, statusCd);
         return logId;
+    }
+
+    /**
+     * AGENT_REJT_REASON 에 저장할 값.
+     * 반려(REJECTED) 이력은 호출부가 넘긴 반려사유, 기술 오류(ERROR) 이력은 사유를 따로 넘기지 않으면 오류 메시지를 저장한다.
+     */
+    private static String rejectReasonOf(String statusCd, String resultMsg, String agentRejtReason) {
+        if (!isBlank(agentRejtReason)) {
+            return agentRejtReason;
+        }
+        if (STATUS_ERROR.equals(statusCd)) {
+            return isBlank(resultMsg) ? "기술 오류" : resultMsg;
+        }
+        return null;
     }
 
     public void updateLog(Map<String, Object> ctx, Long logId, String statusCd, String resultCd,
@@ -80,7 +94,7 @@ public class TransferStepSupport {
         log.put(STATUS_CD, statusCd);
         log.put(RESULT_CD, resultCd);
         log.put(RESULT_MSG, cut(resultMsg));
-        log.put(AGENT_REJT_REASON, cut(agentRejtReason));
+        log.put(AGENT_REJT_REASON, cut(rejectReasonOf(statusCd, resultMsg, agentRejtReason)));
         repository.updateProcessLog(log);
         // SUCCESS 는 STEP_CD 에 따라 결과가 달라 이력에서 STEP_CD 를 조회한다 (그 외 상태는 STEP_CD 무관)
         String stepCd = STATUS_SUCCESS.equals(statusCd) ? repository.selectProcessLogStep(logId) : null;
