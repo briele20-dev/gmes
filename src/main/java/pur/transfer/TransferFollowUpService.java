@@ -133,14 +133,14 @@ public class TransferFollowUpService {
         int erpPendingCnt     = toInt(prior.get("ERP_PENDING_CNT"));
         int restoreDoneCnt    = toInt(prior.get("RESTORE_DONE_CNT"));
         int restorePendingCnt = toInt(prior.get("RESTORE_PENDING_CNT"));
-        int rejectedCnt       = toInt(prior.get("REJECTED_CNT"));   // 반려 이력 (후속처리는 EMS 전송 없이 이력만 저장)
+        int rejectCnt         = toInt(prior.get("REJECT_CNT"));     // EMS 반려(IF-03) 완료 건수
         int confirmedCnt      = toInt(prior.get("CONFIRMED_CNT"));
 
         if (confirmedCnt > 0) {
             LOG.info("[FOLLOW-UP] 최종 오류 확정(ERROR_CONFIRMED) 건 -> 건너뜀 PARTREQ_OID={}, 유형={}", oid, processType);
             return OUT_SKIP;
         }
-        if (restoreDoneCnt > 0 || rejectedCnt > 0) {
+        if (restoreDoneCnt > 0 || rejectCnt > 0) {
             LOG.info("[FOLLOW-UP] 이미 처리된 건 (원복 완료 또는 반려) PARTREQ_OID={}, 유형={}", oid, processType);
             return OUT_DUPLICATE;
         }
@@ -206,7 +206,7 @@ public class TransferFollowUpService {
         if (original == null) {
             String reason = step.message(MSG_CD_ORIGINAL_NOT_FOUND, DEFAULT_MSG_ORIGINAL_NOT_FOUND);
             step.updateLog(ctx, logId, STATUS_REJECTED, null, "ERP 이체 성공한 신규이체(NEW_TRANSFER) 이력 없음 (" + reason + ")", reason);
-            return step.rejectOrRecord(ctx, reason);   // 후속 건 : EMS 전송 안 함, 이력에만 저장
+            return step.reject(ctx, reason);   // EMS 반려 요청 (IF-03)
         }
         step.updateLog(ctx, logId, STATUS_SUCCESS, null, "원이체 PROCESS_ID=" + original.get(PROCESS_ID), null);
 
@@ -220,7 +220,7 @@ public class TransferFollowUpService {
             LOG.error("[FOLLOW-UP] 역이체 변환 실패 PARTREQ_OID={}", oid, e);
             String reason = step.message(MSG_CD_MAPPING_FAIL, DEFAULT_MSG_MAPPING_FAIL);
             step.updateLog(ctx, logId, STATUS_REJECTED, null, e.getMessage(), reason);
-            return step.rejectOrRecord(ctx, reason);   // 후속 건 : EMS 전송 안 함, 이력에만 저장
+            return step.reject(ctx, reason);   // EMS 반려 요청 (IF-03)
         }
         step.updateLog(ctx, logId, STATUS_SUCCESS, null,
                 "역이체 " + reverse.get(PI_FWER) + "/" + reverse.get(PI_FLGO) + " -> "
@@ -260,7 +260,15 @@ public class TransferFollowUpService {
         Map<String, Object> ctx = step.newContext(oid, processId, processType, str(retry.get(FOLLOWUP_ID)));
         LOG.info("[FOLLOW-UP] {} 재시도 PARTREQ_OID={}, PROCESS_ID={}", stepCd, oid, processId);
 
-        // 후속처리는 EMS 반려를 보내지 않으므로 GEMS_REJECT 재시도 대상이 없다 (ERP_TRANSFER 만)
+        // GEMS_REJECT : 처음 보내려던 반려사유(REJECTED 이력의 AGENT_REJT_REASON) 그대로 EMS 반려(IF-03) 재요청
+        if (STEP_GEMS_REJECT.equals(stepCd)) {
+            String reason = str(retry.get(AGENT_REJT_REASON));
+            if (isBlank(reason)) {
+                reason = step.message(MSG_CD_REVERSE_FAIL, DEFAULT_MSG_REVERSE_FAIL);
+            }
+            String out = step.reject(ctx, reason);
+            return OUT_REJECT.equals(out) ? OUT_RESUME : out;
+        }
 
         // ERP_TRANSFER : 저장해 둔 역이체 변환 데이터(STOCK_MAPPED_FCT)로 다시 요청
         Map<String, Object> mapped = repository.selectMappedByProcessId(processId);
@@ -293,24 +301,33 @@ public class TransferFollowUpService {
      */
     private boolean saveRestoreFact(Map<String, Object> ctx, String oid, BigDecimal qty) {
         try {
-            Map<String, Object> newRow = repository.selectNewByOid(oid);
-            Map<String, Object> row = new HashMap<String, Object>();
-            row.put(FOLLOWUP_ID, ctx.get(FOLLOWUP_ID));
-            row.put(PROCESS_ID, ctx.get(PROCESS_ID));
-            row.put(PARTREQ_OID, oid);
-            row.put(TRANS_QTY, qty);
-            if (newRow != null) {
-                // 원복(IF-4) 때 보내는 변경 Bin (세 번째 자리 8). 변환 불가면 저장하지 않고(NULL) 원복 단계에서 오류 처리
-                try {
-                    row.put(TO_BIN, TransferStepSupport.toApprovalBin(str(newRow.get(TO_BIN))));
-                } catch (IllegalArgumentException e) {
-                    LOG.warn("[FOLLOW-UP] 변경 Bin 계산 불가 TO_BIN={}", newRow.get(TO_BIN));
-                }
-                row.put(TO_BASKET, newRow.get(TO_BASKET));
-                row.put(TRANS_COST, newRow.get(TRANS_COST));
-                row.put(TO_SITEID, newRow.get(TO_SITEID));
-                row.put(TRANS_REQBY_NM, newRow.get(TRANS_REQBY_NM));
+            // FOLLOWUP_ID / PARTREQ_OID / PROCESS_ID : 역이체 STOCK_MAPPED_FCT 행
+            Map<String, Object> mapped = repository.selectMappedByProcessId(str(ctx.get(PROCESS_ID)));
+            if (mapped == null) {
+                throw new IllegalStateException("STOCK_MAPPED_FCT 데이터 없음 PROCESS_ID=" + ctx.get(PROCESS_ID));
             }
+            Map<String, Object> newRow = repository.selectNewByOid(oid);
+            if (newRow == null) {
+                throw new IllegalStateException("STOCK_NEW_FCT 원이체 데이터 없음 PARTREQ_OID=" + oid);
+            }
+            Map<String, Object> row = new HashMap<String, Object>();
+            row.put(FOLLOWUP_ID, mapped.get(FOLLOWUP_ID));
+            row.put(PARTREQ_OID, mapped.get(PARTREQ_OID));
+            row.put(PROCESS_ID, mapped.get(PROCESS_ID));
+            row.put(TRANS_QTY, qty);
+            // TO_SITEID : STOCK_NEW_FCT.LOCATION 과 매핑되는 STOCK_CODE_MAP_MST.GEMS_TO_SITEID (없거나 여러 개면 예외)
+            String location = str(newRow.get(LOCATION));
+            row.put(TO_SITEID, TransferService.pickCodeMap(
+                    repository.selectToSiteidByLocation(location), GEMS_LOCATION, location).get(GEMS_TO_SITEID));
+            // TO_BIN : 원복(IF-04) 때 보내는 변경 Bin (세 번째 자리 8). 변환 불가면 NULL 로 저장하고 원복 단계에서 오류 처리
+            try {
+                row.put(TO_BIN, TransferStepSupport.toApprovalBin(str(newRow.get(TO_BIN))));
+            } catch (IllegalArgumentException e) {
+                LOG.warn("[FOLLOW-UP] 변경 Bin 계산 불가 TO_BIN={}", newRow.get(TO_BIN));
+            }
+            row.put(TO_BASKET, newRow.get(TO_BASKET));
+            row.put(TRANS_COST, newRow.get(TRANS_COST));
+            row.put(TRANS_REQBY_NM, newRow.get(TRANS_REQBY_NM));
             repository.mergeRestore(row);
             return true;
         } catch (RuntimeException e) {

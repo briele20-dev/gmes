@@ -427,7 +427,7 @@ public class TransferService {
     }
 
     /** 코드 매핑 조회 결과가 정확히 1건인지 확인 (없거나 ERP 코드가 여러 개면 ERP_MAPPING ERROR) */
-    private static Map<String, Object> pickCodeMap(List<Map<String, Object>> rows, String keyName, String keyValue) {
+    static Map<String, Object> pickCodeMap(List<Map<String, Object>> rows, String keyName, String keyValue) {
         if (isBlank(keyValue)) {
             throw new IllegalStateException("코드 매핑 키 누락: " + keyName);
         }

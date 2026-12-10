@@ -334,7 +334,6 @@
         - RESTORE_DONE_CNT    : EMS To Bin 원복 성공 건수 (후속처리 완료 건 -> 중복)
         - RESTORE_PENDING_CNT : EMS To Bin 원복 처리중/결과 미확인 건수 (후속처리 보류)
         - REJECT_CNT          : EMS 반려 건수 (기술오류로 실패한 반려는 제외 -> 다음 실행 때 재판단)
-        - REJECTED_CNT        : STATUS_CD = REJECTED 이력 건수 (후속처리는 EMS 로 반려를 보내지 않으므로 이것으로 종료 판단)
     -->
     <select id="selectPriorState" parameterType="map" resultType="map">
         SELECT MAX(CASE WHEN STEP_CD = 'ERP_TRANSFER'  AND STATUS_CD = 'SUCCESS'
@@ -349,8 +348,6 @@
                             THEN 1 ELSE 0 END), 0)                                  AS RESTORE_PENDING_CNT
              , NVL(SUM(CASE WHEN STEP_CD = 'GEMS_REJECT' AND STATUS_CD NOT IN ('ERROR', 'UNKNOWN', 'ERROR_CONFIRMED')
                             THEN 1 ELSE 0 END), 0)                                  AS REJECT_CNT
-             , NVL(SUM(CASE WHEN STATUS_CD = 'REJECTED'
-                            THEN 1 ELSE 0 END), 0)                                  AS REJECTED_CNT
              , NVL(SUM(CASE WHEN STATUS_CD = 'ERROR_CONFIRMED'
                             THEN 1 ELSE 0 END), 0)                                  AS CONFIRMED_CNT
           FROM STOCK_PROCESS_FCT
@@ -372,7 +369,6 @@
 
     <!--
         재시도 대상 : 가장 최근에 실패(ERROR / UNKNOWN)한 ERP_TRANSFER 또는 GEMS_REJECT 이력 1건
-        - GEMS_REJECT 는 신규이체만 (후속처리는 EMS 로 반려를 보내지 않는다)
         - AGENT_REJT_REASON : GEMS_REJECT 재시도 시 다시 보낼 반려사유 (같은 처리의 가장 최근 REJECTED 이력 값)
     -->
     <select id="selectRetryTarget" parameterType="map" resultType="map">
@@ -388,8 +384,7 @@
                   FROM STOCK_PROCESS_FCT P
                  WHERE PARTREQ_OID     = #{PARTREQ_OID}
                    AND PROCESS_TYPE_CD = #{PROCESS_TYPE_CD}
-                   AND (STEP_CD = 'ERP_TRANSFER'
-                        OR (STEP_CD = 'GEMS_REJECT' AND PROCESS_TYPE_CD = 'NEW_TRANSFER'))
+                   AND STEP_CD IN ('ERP_TRANSFER', 'GEMS_REJECT')
                    AND STATUS_CD IN ('ERROR', 'UNKNOWN')
                  ORDER BY LOG_ID DESC)
          WHERE ROWNUM = 1
@@ -492,6 +487,13 @@
     <select id="selectCodeMapByLocation" parameterType="map" resultType="map">
         SELECT DISTINCT ERP_PLANT
              , ERP_SL
+          FROM STOCK_CODE_MAP_MST
+         WHERE GEMS_LOCATION = #{GEMS_LOCATION}
+    </select>
+
+    <!-- STOCK_NEW_FCT.LOCATION(GEMS_LOCATION)과 매핑되는 To 사업장 코드 : STOCK_RESTORE_FCT.TO_SITEID -->
+    <select id="selectToSiteidByLocation" parameterType="map" resultType="map">
+        SELECT DISTINCT GEMS_TO_SITEID
           FROM STOCK_CODE_MAP_MST
          WHERE GEMS_LOCATION = #{GEMS_LOCATION}
     </select>
