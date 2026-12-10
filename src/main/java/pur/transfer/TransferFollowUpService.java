@@ -133,14 +133,14 @@ public class TransferFollowUpService {
         int erpPendingCnt     = toInt(prior.get("ERP_PENDING_CNT"));
         int restoreDoneCnt    = toInt(prior.get("RESTORE_DONE_CNT"));
         int restorePendingCnt = toInt(prior.get("RESTORE_PENDING_CNT"));
-        int rejectCnt         = toInt(prior.get("REJECT_CNT"));     // EMS 반려(IF-03) 완료 건수
+        int rejectedCnt       = toInt(prior.get("REJECTED_CNT"));   // 반려 이력 (후속처리는 EMS 전송 없이 이력만 저장)
         int confirmedCnt      = toInt(prior.get("CONFIRMED_CNT"));
 
         if (confirmedCnt > 0) {
             LOG.info("[FOLLOW-UP] 최종 오류 확정(ERROR_CONFIRMED) 건 -> 건너뜀 PARTREQ_OID={}, 유형={}", oid, processType);
             return OUT_SKIP;
         }
-        if (restoreDoneCnt > 0 || rejectCnt > 0) {
+        if (restoreDoneCnt > 0 || rejectedCnt > 0) {
             LOG.info("[FOLLOW-UP] 이미 처리된 건 (원복 완료 또는 반려) PARTREQ_OID={}, 유형={}", oid, processType);
             return OUT_DUPLICATE;
         }
@@ -206,7 +206,7 @@ public class TransferFollowUpService {
         if (original == null) {
             String reason = step.message(MSG_CD_ORIGINAL_NOT_FOUND, DEFAULT_MSG_ORIGINAL_NOT_FOUND);
             step.updateLog(ctx, logId, STATUS_REJECTED, null, "ERP 이체 성공한 신규이체(NEW_TRANSFER) 이력 없음 (" + reason + ")", reason);
-            return step.reject(ctx, reason);   // EMS 반려 요청 (IF-03)
+            return step.rejectOrRecord(ctx, reason);   // 후속 건 : EMS 전송 안 함, 이력에만 저장
         }
         step.updateLog(ctx, logId, STATUS_SUCCESS, null, "원이체 PROCESS_ID=" + original.get(PROCESS_ID), null);
 
@@ -220,7 +220,7 @@ public class TransferFollowUpService {
             LOG.error("[FOLLOW-UP] 역이체 변환 실패 PARTREQ_OID={}", oid, e);
             String reason = step.message(MSG_CD_MAPPING_FAIL, DEFAULT_MSG_MAPPING_FAIL);
             step.updateLog(ctx, logId, STATUS_REJECTED, null, e.getMessage(), reason);
-            return step.reject(ctx, reason);   // EMS 반려 요청 (IF-03)
+            return step.rejectOrRecord(ctx, reason);   // 후속 건 : EMS 전송 안 함, 이력에만 저장
         }
         step.updateLog(ctx, logId, STATUS_SUCCESS, null,
                 "역이체 " + reverse.get(PI_FWER) + "/" + reverse.get(PI_FLGO) + " -> "
@@ -260,15 +260,7 @@ public class TransferFollowUpService {
         Map<String, Object> ctx = step.newContext(oid, processId, processType, str(retry.get(FOLLOWUP_ID)));
         LOG.info("[FOLLOW-UP] {} 재시도 PARTREQ_OID={}, PROCESS_ID={}", stepCd, oid, processId);
 
-        // GEMS_REJECT : 처음 보내려던 반려사유(REJECTED 이력의 AGENT_REJT_REASON) 그대로 EMS 반려(IF-03) 재요청
-        if (STEP_GEMS_REJECT.equals(stepCd)) {
-            String reason = str(retry.get(AGENT_REJT_REASON));
-            if (isBlank(reason)) {
-                reason = step.message(MSG_CD_REVERSE_FAIL, DEFAULT_MSG_REVERSE_FAIL);
-            }
-            String out = step.reject(ctx, reason);
-            return OUT_REJECT.equals(out) ? OUT_RESUME : out;
-        }
+        // 후속처리는 EMS 반려를 보내지 않으므로 GEMS_REJECT 재시도 대상이 없다 (ERP_TRANSFER 만)
 
         // ERP_TRANSFER : 저장해 둔 역이체 변환 데이터(STOCK_MAPPED_FCT)로 다시 요청
         Map<String, Object> mapped = repository.selectMappedByProcessId(processId);

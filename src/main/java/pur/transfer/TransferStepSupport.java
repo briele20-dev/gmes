@@ -67,10 +67,24 @@ public class TransferStepSupport {
         log.put(STATUS_CD, statusCd);
         log.put(RESULT_CD, resultCd);
         log.put(RESULT_MSG, cut(resultMsg));
-        log.put(AGENT_REJT_REASON, cut(agentRejtReason));
+        log.put(AGENT_REJT_REASON, cut(rejectReasonOf(statusCd, resultMsg, agentRejtReason)));
         Long logId = repository.insertProcessLog(log);
         notifyAgentStatus(ctx, stepCd, statusCd);
         return logId;
+    }
+
+    /**
+     * AGENT_REJT_REASON 에 저장할 값.
+     * 반려(REJECTED) 이력은 호출부가 넘긴 반려사유, 기술 오류(ERROR) 이력은 사유를 따로 넘기지 않으면 오류 메시지를 저장한다.
+     */
+    private static String rejectReasonOf(String statusCd, String resultMsg, String agentRejtReason) {
+        if (!isBlank(agentRejtReason)) {
+            return agentRejtReason;
+        }
+        if (STATUS_ERROR.equals(statusCd)) {
+            return isBlank(resultMsg) ? "기술 오류" : resultMsg;
+        }
+        return null;
     }
 
     public void updateLog(Map<String, Object> ctx, Long logId, String statusCd, String resultCd,
@@ -80,7 +94,7 @@ public class TransferStepSupport {
         log.put(STATUS_CD, statusCd);
         log.put(RESULT_CD, resultCd);
         log.put(RESULT_MSG, cut(resultMsg));
-        log.put(AGENT_REJT_REASON, cut(agentRejtReason));
+        log.put(AGENT_REJT_REASON, cut(rejectReasonOf(statusCd, resultMsg, agentRejtReason)));
         repository.updateProcessLog(log);
         // SUCCESS 는 STEP_CD 에 따라 결과가 달라 이력에서 STEP_CD 를 조회한다 (그 외 상태는 STEP_CD 무관)
         String stepCd = STATUS_SUCCESS.equals(statusCd) ? repository.selectProcessLogStep(logId) : null;
@@ -276,7 +290,7 @@ public class TransferStepSupport {
      * ===================================================================== */
 
     /**
-     * GEMS_REJECT : 반려사유를 EMS 반려사유 필드에 담아 반려 요청 (IF-03, 신규이체 / 후속처리 공통).
+     * GEMS_REJECT : 반려사유를 EMS 반려사유 필드에 담아 반려 요청 (신규이체만).
      * 반려사유(AGENT_REJT_REASON)는 반려를 결정한 REJECTED 이력에 저장하므로 이 이력에는 저장하지 않는다.
      */
     public String reject(Map<String, Object> ctx, final String reason) {
@@ -297,7 +311,7 @@ public class TransferStepSupport {
      *   <li>상대가 응답하지 않은 ERROR (연결 실패, 5xx 등) : 반려하지 않는다 -> ERROR (다음 배치 때 재시도)</li>
      *   <li>상대가 실패로 응답 : 응답 메시지가 있으면 그 메시지를, 없으면 STOCK_MSG_MAP_MST 문구를
      *       반려사유로 정하고, 실패한 단계의 STOCK_PROCESS_FCT 이력을 REJECTED 로 바꿔 반려사유를 저장한다.
-     *       이어서 EMS 에 반려 요청(IF-03)을 보낸다 (신규이체, 후속처리 공통).</li>
+     *       신규이체는 이어서 EMS 에 반려 요청을 보내고, 후속처리는 EMS 로 보내지 않고 이력에만 남긴다.</li>
      * </ul>
      */
     public String rejectOnStepFailure(Map<String, Object> ctx, Map<String, Object> stepResult,
@@ -321,7 +335,16 @@ public class TransferStepSupport {
         if (logId != null) {
             updateLog(ctx, Long.valueOf(logId.toString()), STATUS_REJECTED, str(stepResult.get(RESULT_CD)), resultMsg, reason);
         }
-        return reject(ctx, reason);   // 신규이체, 후속처리 모두 EMS 반려 요청 (IF-03)
+        return rejectOrRecord(ctx, reason);
+    }
+
+    /** 신규이체는 EMS 에 반려 요청, 후속처리(반품, 택배 0건)는 전송하지 않고 이력에만 저장 */
+    public String rejectOrRecord(Map<String, Object> ctx, String reason) {
+        if (PROCESS_TYPE_NEW_TRANSFER.equals(ctx.get(PROCESS_TYPE_CD))) {
+            return reject(ctx, reason);
+        }
+        LOG.info("[FOLLOW-UP] 반려사유 이력 저장만 함 (EMS 전송 안 함) PARTREQ_OID={}, 사유={}", ctx.get(PARTREQ_OID), reason);
+        return OUT_REJECT;
     }
 
     /** STOCK_MSG_MAP_MST 반려 메시지 문구 (없거나 조회 실패면 기본 문구) */
