@@ -204,7 +204,7 @@ public class TransferFollowUpService {
         Long logId = step.insertLog(ctx, STEP_ORIGINAL_TRANSFER_CHECK, STATUS_IN_PROGRESS, null, null, null);
         Map<String, Object> original = repository.selectOriginalTransfer(oid);
         if (original == null) {
-            String reason = step.message(MSG_CD_ORIGINAL_NOT_FOUND, DEFAULT_MSG_ORIGINAL_NOT_FOUND);
+            String reason = step.message(MSG_CD_ORIGINAL_TRANSFER_CHECK, DEFAULT_MSG_ORIGINAL_TRANSFER_CHECK);
             step.updateLog(ctx, logId, STATUS_REJECTED, null, "ERP 이체 성공한 신규이체(NEW_TRANSFER) 이력 없음 (" + reason + ")", reason);
             return step.rejectOrRecord(ctx, reason);   // 후속 건 : EMS 전송 안 함, 이력에만 저장
         }
@@ -266,7 +266,7 @@ public class TransferFollowUpService {
         Map<String, Object> mapped = repository.selectMappedByProcessId(processId);
         if (mapped == null) {
             LOG.error("[FOLLOW-UP] 역이체 재시도 불가 - 변환 데이터 없음 PROCESS_ID={}", processId);
-            step.insertLog(ctx, STEP_ERP_TRANSFER, STATUS_ERROR_CONFIRMED, null, "STOCK_MAPPED_FCT 데이터 없음", null);
+            step.insertErrorLog(ctx, STEP_ERP_TRANSFER, STATUS_ERROR_CONFIRMED, ERR_DATA_NOT_FOUND, "STOCK_MAPPED_FCT 데이터 없음");
             return OUT_CONFIRMED;
         }
         final Map<String, Object> erpRequest = TransferService.toErpRequest(mapped);
@@ -348,14 +348,15 @@ public class TransferFollowUpService {
      */
     private String restore(Map<String, Object> ctx, String oid, BigDecimal qty, String successOutcome) {
         Map<String, Object> newRow = repository.selectNewByOid(oid);
+        if (newRow == null) {
+            step.insertErrorLog(ctx, STEP_GEMS_RESTORE, STATUS_ERROR, ERR_DATA_NOT_FOUND, "STOCK_NEW_FCT 원이체 데이터 없음");
+            return OUT_ERROR;
+        }
         String changedBin;
         try {
-            if (newRow == null) {
-                throw new IllegalArgumentException("STOCK_NEW_FCT 원이체 데이터 없음");
-            }
             changedBin = TransferStepSupport.toApprovalBin(str(newRow.get(TO_BIN)));
         } catch (IllegalArgumentException e) {
-            step.insertLog(ctx, STEP_GEMS_RESTORE, STATUS_ERROR, null, e.getMessage(), null);
+            step.insertErrorLog(ctx, STEP_GEMS_RESTORE, STATUS_ERROR, ERR_BIN_CONVERT_FAIL, e.getMessage());
             return OUT_ERROR;
         }
         final Map<String, Object> req = TransferStepSupport.buildBinRequest(newRow, qty, changedBin);

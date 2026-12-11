@@ -62,109 +62,124 @@ public class TransferStepSupport {
 
     public Long insertLog(Map<String, Object> ctx, String stepCd, String statusCd,
                           String resultCd, String resultMsg, String agentRejtReason) {
+        return insertLog(ctx, stepCd, statusCd, resultCd, resultMsg, agentRejtReason, null);
+    }
+
+    /**
+     * 상태 이력 등록.
+     * agentRejtReason : REJECTED 이력의 반려사유 / agentErrCd : ERROR, UNKNOWN 이력의 Agent 오류 코드
+     */
+    public Long insertLog(Map<String, Object> ctx, String stepCd, String statusCd,
+                          String resultCd, String resultMsg, String agentRejtReason, String agentErrCd) {
         Map<String, Object> log = new HashMap<String, Object>(ctx);
         log.put(STEP_CD, stepCd);
         log.put(STATUS_CD, statusCd);
         log.put(RESULT_CD, resultCd);
         log.put(RESULT_MSG, cut(resultMsg));
-        log.put(AGENT_REJT_REASON, cut(rejectReasonOf(statusCd, resultMsg, agentRejtReason)));
+        log.put(AGENT_REJT_REASON, cut(agentRejtReason));
+        log.put(AGENT_ERR_CD, agentErrCd);
         Long logId = repository.insertProcessLog(log);
-        notifyAgentStatus(ctx, stepCd, statusCd);
+        // [IF-06 사용안함] notifyAgentStatus(ctx, stepCd, statusCd);
         return logId;
     }
 
-    /**
-     * AGENT_REJT_REASON 에 저장할 값.
-     * 반려(REJECTED) 이력은 호출부가 넘긴 반려사유, 기술 오류(ERROR) 이력은 사유를 따로 넘기지 않으면 오류 메시지를 저장한다.
-     */
-    private static String rejectReasonOf(String statusCd, String resultMsg, String agentRejtReason) {
-        if (!isBlank(agentRejtReason)) {
-            return agentRejtReason;
-        }
-        if (STATUS_ERROR.equals(statusCd)) {
-            return isBlank(resultMsg) ? "기술 오류" : resultMsg;
-        }
-        return null;
+    /** 기술 오류(ERROR) 이력 등록 : Agent 오류 코드 저장 */
+    public Long insertErrorLog(Map<String, Object> ctx, String stepCd, String statusCd,
+                               String agentErrCd, String resultMsg) {
+        return insertLog(ctx, stepCd, statusCd, null, resultMsg, null, agentErrCd);
+    }
+
+    /** 기술 오류(ERROR) 이력 갱신 : Agent 오류 코드 저장 */
+    public void updateErrorLog(Map<String, Object> ctx, Long logId, String agentErrCd, String resultMsg) {
+        updateLog(ctx, logId, STATUS_ERROR, null, resultMsg, null, agentErrCd);
     }
 
     public void updateLog(Map<String, Object> ctx, Long logId, String statusCd, String resultCd,
                           String resultMsg, String agentRejtReason) {
+        updateLog(ctx, logId, statusCd, resultCd, resultMsg, agentRejtReason, null);
+    }
+
+    public void updateLog(Map<String, Object> ctx, Long logId, String statusCd, String resultCd,
+                          String resultMsg, String agentRejtReason, String agentErrCd) {
         Map<String, Object> log = new HashMap<String, Object>();
         log.put(LOG_ID, logId);
         log.put(STATUS_CD, statusCd);
         log.put(RESULT_CD, resultCd);
         log.put(RESULT_MSG, cut(resultMsg));
-        log.put(AGENT_REJT_REASON, cut(rejectReasonOf(statusCd, resultMsg, agentRejtReason)));
+        log.put(AGENT_REJT_REASON, cut(agentRejtReason));
+        log.put(AGENT_ERR_CD, agentErrCd);
         repository.updateProcessLog(log);
-        // SUCCESS 는 STEP_CD 에 따라 결과가 달라 이력에서 STEP_CD 를 조회한다 (그 외 상태는 STEP_CD 무관)
-        String stepCd = STATUS_SUCCESS.equals(statusCd) ? repository.selectProcessLogStep(logId) : null;
-        notifyAgentStatus(ctx, stepCd, statusCd);
+        // // SUCCESS 는 STEP_CD 에 따라 결과가 달라 이력에서 STEP_CD 를 조회한다 (그 외 상태는 STEP_CD 무관)
+        // String stepCd = STATUS_SUCCESS.equals(statusCd) ? repository.selectProcessLogStep(logId) : null;
+        // notifyAgentStatus(ctx, stepCd, statusCd);
     }
 
-    /* =====================================================================
-     * IF-06 Agent 처리상태 입력 요청
-     * ===================================================================== */
+    // [IF-06 Agent 처리상태 입력 요청 - 사용안함] 아래 처리상태 판단(agentStatusOf)과 호출(notifyAgentStatus)은 주석 처리했다.
+    // 다시 쓰려면 주석을 풀고 insertLog / updateLog 의 notifyAgentStatus 호출, TransferIfClient.sendAgentStatus 도 함께 푼다.
+    // /* =====================================================================
+     // * IF-06 Agent 처리상태 입력 요청
+     // * ===================================================================== */
 
-    /**
-     * 처리유형, STEP_CD, STATUS_CD 로 처리상태를 판단한다. 해당하지 않으면 null.
-     * <pre>
-     *   (공통) INTAKE / IN_PROGRESS      : P 처리중
-     *   (공통) 무관 / ERROR_CONFIRMED    : F 처리실패
-     *   신규   GEMS_APPROVAL / SUCCESS   : Y 처리완료
-     *   신규   GEMS_REJECT   / SUCCESS   : F 처리실패
-     *   후속   GEMS_RESTORE  / SUCCESS   : Y 처리완료
-     *   후속   무관 / REJECTED           : F 처리실패
-     * </pre>
-     * stepCd 는 INTAKE / SUCCESS 판단에만 쓴다 (null 가능).
-     */
-    public static String agentStatusOf(Map<String, Object> ctx, String stepCd, String statusCd) {
-        boolean isNew = PROCESS_TYPE_NEW_TRANSFER.equals(ctx.get(PROCESS_TYPE_CD));
-        if (STATUS_ERROR_CONFIRMED.equals(statusCd)) {
-            return AGENT_STATUS_FAILED;
-        }
-        if (STATUS_IN_PROGRESS.equals(statusCd)) {
-            return STEP_INTAKE.equals(stepCd) ? AGENT_STATUS_PROCESSING : null;
-        }
-        if (STATUS_REJECTED.equals(statusCd)) {
-            return isNew ? null : AGENT_STATUS_FAILED;
-        }
-        if (STATUS_SUCCESS.equals(statusCd)) {
-            if (isNew && STEP_GEMS_APPROVAL.equals(stepCd)) {
-                return AGENT_STATUS_DONE;
-            }
-            if (isNew && STEP_GEMS_REJECT.equals(stepCd)) {
-                return AGENT_STATUS_FAILED;
-            }
-            if (!isNew && STEP_GEMS_RESTORE.equals(stepCd)) {
-                return AGENT_STATUS_DONE;
-            }
-        }
-        return null;
-    }
+    // /**
+     // * 처리유형, STEP_CD, STATUS_CD 로 처리상태를 판단한다. 해당하지 않으면 null.
+     // * <pre>
+     // *   (공통) INTAKE / IN_PROGRESS      : P 처리중
+     // *   (공통) 무관 / ERROR_CONFIRMED    : F 처리실패
+     // *   신규   GEMS_APPROVAL / SUCCESS   : Y 처리완료
+     // *   신규   GEMS_REJECT   / SUCCESS   : F 처리실패
+     // *   후속   GEMS_RESTORE  / SUCCESS   : Y 처리완료
+     // *   후속   무관 / REJECTED           : F 처리실패
+     // * </pre>
+     // * stepCd 는 INTAKE / SUCCESS 판단에만 쓴다 (null 가능).
+     // */
+    // public static String agentStatusOf(Map<String, Object> ctx, String stepCd, String statusCd) {
+        // boolean isNew = PROCESS_TYPE_NEW_TRANSFER.equals(ctx.get(PROCESS_TYPE_CD));
+        // if (STATUS_ERROR_CONFIRMED.equals(statusCd)) {
+            // return AGENT_STATUS_FAILED;
+        // }
+        // if (STATUS_IN_PROGRESS.equals(statusCd)) {
+            // return STEP_INTAKE.equals(stepCd) ? AGENT_STATUS_PROCESSING : null;
+        // }
+        // if (STATUS_REJECTED.equals(statusCd)) {
+            // return isNew ? null : AGENT_STATUS_FAILED;
+        // }
+        // if (STATUS_SUCCESS.equals(statusCd)) {
+            // if (isNew && STEP_GEMS_APPROVAL.equals(stepCd)) {
+                // return AGENT_STATUS_DONE;
+            // }
+            // if (isNew && STEP_GEMS_REJECT.equals(stepCd)) {
+                // return AGENT_STATUS_FAILED;
+            // }
+            // if (!isNew && STEP_GEMS_RESTORE.equals(stepCd)) {
+                // return AGENT_STATUS_DONE;
+            // }
+        // }
+        // return null;
+    // }
 
-    /**
-     * 상태 이력 등록/갱신 직후 IF-06 호출. 호출 실패는 처리 흐름에 영향을 주지 않는다 (로그만 남김).
-     */
-    private void notifyAgentStatus(Map<String, Object> ctx, String stepCd, String statusCd) {
-        if (Boolean.TRUE.equals(ctx.get(AGENT_STATUS_SKIP))) {
-            return;
-        }
-        String agentStatus = agentStatusOf(ctx, stepCd, statusCd);
-        if (agentStatus == null) {
-            return;
-        }
-        String oid = str(ctx.get(PARTREQ_OID));
-        try {
-            Map<String, Object> res = ifClient.sendAgentStatus(oid, agentStatus);
-            String resultCd = res == null ? null : str(res.get(RESULT_CD));
-            if (!isSuccessCode(resultCd)) {
-                LOG.warn("[TRANSFER] IF-06 처리상태 입력 실패 응답 PARTREQ_OID={}, AGENT_STATUS={}, RESULT_CD={}, RESULT_MSG={}",
-                        oid, agentStatus, resultCd, res.get(RESULT_MSG));
-            }
-        } catch (RuntimeException e) {
-            LOG.error("[TRANSFER] IF-06 처리상태 입력 호출 오류 PARTREQ_OID={}, AGENT_STATUS={}", oid, agentStatus, e);
-        }
-    }
+    // /**
+     // * 상태 이력 등록/갱신 직후 IF-06 호출. 호출 실패는 처리 흐름에 영향을 주지 않는다 (로그만 남김).
+     // */
+    // private void notifyAgentStatus(Map<String, Object> ctx, String stepCd, String statusCd) {
+        // if (Boolean.TRUE.equals(ctx.get(AGENT_STATUS_SKIP))) {
+            // return;
+        // }
+        // String agentStatus = agentStatusOf(ctx, stepCd, statusCd);
+        // if (agentStatus == null) {
+            // return;
+        // }
+        // String oid = str(ctx.get(PARTREQ_OID));
+        // try {
+            // Map<String, Object> res = ifClient.sendAgentStatus(oid, agentStatus);
+            // String resultCd = res == null ? null : str(res.get(RESULT_CD));
+            // if (!isSuccessCode(resultCd)) {
+                // LOG.warn("[TRANSFER] IF-06 처리상태 입력 실패 응답 PARTREQ_OID={}, AGENT_STATUS={}, RESULT_CD={}, RESULT_MSG={}",
+                        // oid, agentStatus, resultCd, res.get(RESULT_MSG));
+            // }
+        // } catch (RuntimeException e) {
+            // LOG.error("[TRANSFER] IF-06 처리상태 입력 호출 오류 PARTREQ_OID={}, AGENT_STATUS={}", oid, agentStatus, e);
+        // }
+    // }
 
     /**
      * INTAKE 실패 이력 기록.
@@ -179,7 +194,7 @@ public class TransferStepSupport {
                 repository.mergeFuKeyOnly(ctx);
             }
             repository.insertMapped(ctx);
-            insertLog(ctx, STEP_INTAKE, STATUS_ERROR, null, cause.toString(), null);
+            insertErrorLog(ctx, STEP_INTAKE, STATUS_ERROR, ERR_INTAKE_FAIL, cause.toString());
         } catch (RuntimeException e) {
             LOG.error("[TRANSFER] INTAKE 실패 이력 기록 불가 (DB 확인 필요) PARTREQ_OID={}", ctx.get(PARTREQ_OID), e);
         }
@@ -209,6 +224,7 @@ public class TransferStepSupport {
         String status;
         String resultCd = null;
         String resultMsg = null;
+        String errCd = null;            // Agent 오류 코드 (ERROR / UNKNOWN)
         boolean responded = false;
         try {
             Map<String, Object> res = call.call();
@@ -219,18 +235,22 @@ public class TransferStepSupport {
             resultCd  = str(res.get(RESULT_CD));
             resultMsg = str(res.get(RESULT_MSG));
             status = isSuccessCode(resultCd) ? STATUS_SUCCESS : STATUS_ERROR;
+            errCd  = STATUS_SUCCESS.equals(status) ? null : ERR_IF_RESULT_FAIL;
         } catch (RestClientResponseException e) {
             // 4xx : 상대가 요청을 거절한 것 -> 반려 대상
             // 5xx : 상대 서버 장애 -> 반려하지 않고 다음 실행 때 재처리
             responded = e.getRawStatusCode() < 500;
             status    = STATUS_ERROR;
+            errCd     = e.getRawStatusCode() < 500 ? ERR_IF_HTTP_4XX : ERR_IF_HTTP_5XX;
             resultCd  = String.valueOf(e.getRawStatusCode());
             resultMsg = e.getResponseBodyAsString();
         } catch (ResourceAccessException e) {
             status    = isReadTimeout(e) ? STATUS_UNKNOWN : STATUS_ERROR;
+            errCd     = STATUS_UNKNOWN.equals(status) ? ERR_IF_TIMEOUT : ERR_IF_CONN_FAIL;
             resultMsg = e.getMessage();
         } catch (RuntimeException e) {
             status    = STATUS_ERROR;
+            errCd     = ERR_IF_CALL_ERROR;
             resultMsg = e.toString();
         }
 
@@ -238,7 +258,7 @@ public class TransferStepSupport {
             LOG.warn("[TRANSFER] {} {} PARTREQ_OID={}, RESULT_CD={}, RESULT_MSG={}",
                     stepCd, status, ctx.get(PARTREQ_OID), resultCd, resultMsg);
         }
-        updateLog(ctx, logId, status, resultCd, resultMsg, null);
+        updateLog(ctx, logId, status, resultCd, resultMsg, null, errCd);
 
         if (isRetryableFailure(stepCd, status, responded)) {
             int failCnt = repository.countStepFailures(ctx, stepCd);
@@ -246,7 +266,7 @@ public class TransferStepSupport {
                 LOG.error("[TRANSFER] {} 재시도 {}회 초과 -> 최종 오류 확정(ERROR_CONFIRMED) PARTREQ_OID={}",
                         stepCd, maxRetry, ctx.get(PARTREQ_OID));
                 status = STATUS_ERROR_CONFIRMED;
-                updateLog(ctx, logId, status, resultCd, resultMsg, null);
+                updateLog(ctx, logId, status, resultCd, resultMsg, null, errCd);   // 오류 코드는 그대로 유지
             }
         }
 

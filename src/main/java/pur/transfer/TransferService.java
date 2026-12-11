@@ -231,11 +231,11 @@ public class TransferService {
             return rejectAtStep(ctx, logId, stockMsg, MSG_CD_INVALID_QTY, DEFAULT_MSG_INVALID_QTY);
         }
         if (availQty.signum() <= 0) {
-            return rejectAtStep(ctx, logId, stockMsg, MSG_CD_NO_STOCK, DEFAULT_MSG_NO_STOCK);
+            return rejectAtStep(ctx, logId, stockMsg, MSG_CD_STOCK_CHECK, DEFAULT_MSG_STOCK_CHECK);
         }
         // 전량 이체만 처리한다. 가용재고가 요청수량보다 적으면 부분이체 없이 반려한다.
         if (availQty.compareTo(reqQty) < 0) {
-            return rejectAtStep(ctx, logId, stockMsg, MSG_CD_SHORT_STOCK, DEFAULT_MSG_SHORT_STOCK);
+            return rejectAtStep(ctx, logId, stockMsg, MSG_CD_STOCK_CHECK, DEFAULT_MSG_STOCK_CHECK);
         }
         step.updateLog(ctx, logId, STATUS_SUCCESS, null, stockMsg, null);
 
@@ -246,10 +246,9 @@ public class TransferService {
             mapped = buildErpMapped(ctx, newRow, availQty, fieldMaps);
             repository.updateMapped(mapped);
         } catch (RuntimeException e) {
-            // 마스터 데이터 문제일 가능성이 높아 반려하지 않고 ERROR -> 마스터 보완 후 다음 실행 때 재처리
-            LOG.error("[TRANSFER] ERP 변환 실패 PARTREQ_OID={}", oid, e);
-            step.updateLog(ctx, logId, STATUS_ERROR, null, e.getMessage(), null);
-            return OUT_ERROR;
+            // ERP 변환 오류(코드/필드 매핑 마스터 누락 등) : 이체 요청을 보낼 수 없으므로 반려 (IF-03)
+            LOG.error("[TRANSFER] ERP 변환 실패 -> 반려 PARTREQ_OID={}", oid, e);
+            return rejectAtStep(ctx, logId, e.getMessage(), MSG_CD_ERP_MAPPING, DEFAULT_MSG_ERP_MAPPING);
         }
         step.updateLog(ctx, logId, STATUS_SUCCESS, null, null, null);
 
@@ -304,7 +303,7 @@ public class TransferService {
         Map<String, Object> mapped = repository.selectMappedByProcessId(processId);
         if (mapped == null) {
             LOG.error("[TRANSFER] ERP 이체 재시도 불가 - 변환 데이터 없음 PROCESS_ID={}", processId);
-            step.insertLog(ctx, STEP_ERP_TRANSFER, STATUS_ERROR_CONFIRMED, null, "STOCK_MAPPED_FCT 데이터 없음", null);
+            step.insertErrorLog(ctx, STEP_ERP_TRANSFER, STATUS_ERROR_CONFIRMED, ERR_DATA_NOT_FOUND, "STOCK_MAPPED_FCT 데이터 없음");
             return OUT_CONFIRMED;
         }
         final Map<String, Object> erpRequest = toErpRequest(mapped);
@@ -326,7 +325,7 @@ public class TransferService {
         Map<String, Object> mapped = repository.selectMappedByProcessId(processId);
         if (mapped == null) {
             LOG.error("[TRANSFER] 승인 재시도 불가 - 변환 데이터 없음 PROCESS_ID={}", processId);
-            step.insertLog(ctx, STEP_GEMS_APPROVAL, STATUS_ERROR, null, "STOCK_MAPPED_FCT 데이터 없음", null);
+            step.insertErrorLog(ctx, STEP_GEMS_APPROVAL, STATUS_ERROR, ERR_DATA_NOT_FOUND, "STOCK_MAPPED_FCT 데이터 없음");
             return OUT_ERROR;
         }
         LOG.info("[TRANSFER] EMS 승인 재시도 PARTREQ_OID={}, PROCESS_ID={}", oid, processId);
@@ -345,7 +344,7 @@ public class TransferService {
         try {
             approvalBin = TransferStepSupport.toApprovalBin(str(newRow.get(TO_BIN)));
         } catch (IllegalArgumentException e) {
-            step.insertLog(ctx, STEP_GEMS_APPROVAL, STATUS_ERROR, null, e.getMessage(), null);
+            step.insertErrorLog(ctx, STEP_GEMS_APPROVAL, STATUS_ERROR, ERR_BIN_CONVERT_FAIL, e.getMessage());
             return OUT_ERROR;
         }
         final Map<String, Object> req = TransferStepSupport.buildBinRequest(newRow, qty, approvalBin);

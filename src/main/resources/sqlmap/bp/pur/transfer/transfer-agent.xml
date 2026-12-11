@@ -294,6 +294,7 @@
              , RESULT_CD
              , RESULT_MSG
              , AGENT_REJT_REASON
+             , AGENT_ERR_CD
              , CREATE_DT
              , ETL_DT
         ) VALUES (
@@ -307,6 +308,7 @@
              , #{RESULT_CD,           jdbcType=VARCHAR}
              , #{RESULT_MSG,          jdbcType=VARCHAR}
              , #{AGENT_REJT_REASON,   jdbcType=VARCHAR}
+             , #{AGENT_ERR_CD,        jdbcType=VARCHAR}
              , SYSDATE
              , SYSDATE
         )
@@ -322,6 +324,8 @@
              , RESULT_CD       = #{RESULT_CD,       jdbcType=VARCHAR}
              , RESULT_MSG      = #{RESULT_MSG,      jdbcType=VARCHAR}
              , AGENT_REJT_REASON = NVL(#{AGENT_REJT_REASON, jdbcType=VARCHAR}, AGENT_REJT_REASON)
+             , AGENT_ERR_CD      = CASE WHEN #{STATUS_CD, jdbcType=VARCHAR} = 'REJECTED' THEN NULL   -- 반려로 바뀌면 오류 코드는 비운다
+                                        ELSE NVL(#{AGENT_ERR_CD, jdbcType=VARCHAR}, AGENT_ERR_CD) END
              , ETL_DT          = SYSDATE
          WHERE LOG_ID = #{LOG_ID}
     </update>
