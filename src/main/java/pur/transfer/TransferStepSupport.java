@@ -79,7 +79,7 @@ public class TransferStepSupport {
         log.put(AGENT_REJT_REASON, cut(agentRejtReason));
         log.put(AGENT_ERR_CD, agentErrCd);
         Long logId = repository.insertProcessLog(log);
-        notifyAgentStatus(ctx, stepCd, statusCd);
+        // [IF-06 사용안함] notifyAgentStatus(ctx, stepCd, statusCd);
         return logId;
     }
 
@@ -109,75 +109,77 @@ public class TransferStepSupport {
         log.put(AGENT_REJT_REASON, cut(agentRejtReason));
         log.put(AGENT_ERR_CD, agentErrCd);
         repository.updateProcessLog(log);
-        // SUCCESS 는 STEP_CD 에 따라 결과가 달라 이력에서 STEP_CD 를 조회한다 (그 외 상태는 STEP_CD 무관)
-        String stepCd = STATUS_SUCCESS.equals(statusCd) ? repository.selectProcessLogStep(logId) : null;
-        notifyAgentStatus(ctx, stepCd, statusCd);
+        // // SUCCESS 는 STEP_CD 에 따라 결과가 달라 이력에서 STEP_CD 를 조회한다 (그 외 상태는 STEP_CD 무관)
+        // String stepCd = STATUS_SUCCESS.equals(statusCd) ? repository.selectProcessLogStep(logId) : null;
+        // notifyAgentStatus(ctx, stepCd, statusCd);
     }
 
-    /* =====================================================================
-     * IF-06 Agent 처리상태 입력 요청
-     * ===================================================================== */
+    // [IF-06 Agent 처리상태 입력 요청 - 사용안함] 아래 처리상태 판단(agentStatusOf)과 호출(notifyAgentStatus)은 주석 처리했다.
+    // 다시 쓰려면 주석을 풀고 insertLog / updateLog 의 notifyAgentStatus 호출, TransferIfClient.sendAgentStatus 도 함께 푼다.
+    // /* =====================================================================
+     // * IF-06 Agent 처리상태 입력 요청
+     // * ===================================================================== */
 
-    /**
-     * 처리유형, STEP_CD, STATUS_CD 로 처리상태를 판단한다. 해당하지 않으면 null.
-     * <pre>
-     *   (공통) INTAKE / IN_PROGRESS      : P 처리중
-     *   (공통) 무관 / ERROR_CONFIRMED    : F 처리실패
-     *   신규   GEMS_APPROVAL / SUCCESS   : Y 처리완료
-     *   신규   GEMS_REJECT   / SUCCESS   : F 처리실패
-     *   후속   GEMS_RESTORE  / SUCCESS   : Y 처리완료
-     *   후속   무관 / REJECTED           : F 처리실패
-     * </pre>
-     * stepCd 는 INTAKE / SUCCESS 판단에만 쓴다 (null 가능).
-     */
-    public static String agentStatusOf(Map<String, Object> ctx, String stepCd, String statusCd) {
-        boolean isNew = PROCESS_TYPE_NEW_TRANSFER.equals(ctx.get(PROCESS_TYPE_CD));
-        if (STATUS_ERROR_CONFIRMED.equals(statusCd)) {
-            return AGENT_STATUS_FAILED;
-        }
-        if (STATUS_IN_PROGRESS.equals(statusCd)) {
-            return STEP_INTAKE.equals(stepCd) ? AGENT_STATUS_PROCESSING : null;
-        }
-        if (STATUS_REJECTED.equals(statusCd)) {
-            return isNew ? null : AGENT_STATUS_FAILED;
-        }
-        if (STATUS_SUCCESS.equals(statusCd)) {
-            if (isNew && STEP_GEMS_APPROVAL.equals(stepCd)) {
-                return AGENT_STATUS_DONE;
-            }
-            if (isNew && STEP_GEMS_REJECT.equals(stepCd)) {
-                return AGENT_STATUS_FAILED;
-            }
-            if (!isNew && STEP_GEMS_RESTORE.equals(stepCd)) {
-                return AGENT_STATUS_DONE;
-            }
-        }
-        return null;
-    }
+    // /**
+     // * 처리유형, STEP_CD, STATUS_CD 로 처리상태를 판단한다. 해당하지 않으면 null.
+     // * <pre>
+     // *   (공통) INTAKE / IN_PROGRESS      : P 처리중
+     // *   (공통) 무관 / ERROR_CONFIRMED    : F 처리실패
+     // *   신규   GEMS_APPROVAL / SUCCESS   : Y 처리완료
+     // *   신규   GEMS_REJECT   / SUCCESS   : F 처리실패
+     // *   후속   GEMS_RESTORE  / SUCCESS   : Y 처리완료
+     // *   후속   무관 / REJECTED           : F 처리실패
+     // * </pre>
+     // * stepCd 는 INTAKE / SUCCESS 판단에만 쓴다 (null 가능).
+     // */
+    // public static String agentStatusOf(Map<String, Object> ctx, String stepCd, String statusCd) {
+        // boolean isNew = PROCESS_TYPE_NEW_TRANSFER.equals(ctx.get(PROCESS_TYPE_CD));
+        // if (STATUS_ERROR_CONFIRMED.equals(statusCd)) {
+            // return AGENT_STATUS_FAILED;
+        // }
+        // if (STATUS_IN_PROGRESS.equals(statusCd)) {
+            // return STEP_INTAKE.equals(stepCd) ? AGENT_STATUS_PROCESSING : null;
+        // }
+        // if (STATUS_REJECTED.equals(statusCd)) {
+            // return isNew ? null : AGENT_STATUS_FAILED;
+        // }
+        // if (STATUS_SUCCESS.equals(statusCd)) {
+            // if (isNew && STEP_GEMS_APPROVAL.equals(stepCd)) {
+                // return AGENT_STATUS_DONE;
+            // }
+            // if (isNew && STEP_GEMS_REJECT.equals(stepCd)) {
+                // return AGENT_STATUS_FAILED;
+            // }
+            // if (!isNew && STEP_GEMS_RESTORE.equals(stepCd)) {
+                // return AGENT_STATUS_DONE;
+            // }
+        // }
+        // return null;
+    // }
 
-    /**
-     * 상태 이력 등록/갱신 직후 IF-06 호출. 호출 실패는 처리 흐름에 영향을 주지 않는다 (로그만 남김).
-     */
-    private void notifyAgentStatus(Map<String, Object> ctx, String stepCd, String statusCd) {
-        if (Boolean.TRUE.equals(ctx.get(AGENT_STATUS_SKIP))) {
-            return;
-        }
-        String agentStatus = agentStatusOf(ctx, stepCd, statusCd);
-        if (agentStatus == null) {
-            return;
-        }
-        String oid = str(ctx.get(PARTREQ_OID));
-        try {
-            Map<String, Object> res = ifClient.sendAgentStatus(oid, agentStatus);
-            String resultCd = res == null ? null : str(res.get(RESULT_CD));
-            if (!isSuccessCode(resultCd)) {
-                LOG.warn("[TRANSFER] IF-06 처리상태 입력 실패 응답 PARTREQ_OID={}, AGENT_STATUS={}, RESULT_CD={}, RESULT_MSG={}",
-                        oid, agentStatus, resultCd, res.get(RESULT_MSG));
-            }
-        } catch (RuntimeException e) {
-            LOG.error("[TRANSFER] IF-06 처리상태 입력 호출 오류 PARTREQ_OID={}, AGENT_STATUS={}", oid, agentStatus, e);
-        }
-    }
+    // /**
+     // * 상태 이력 등록/갱신 직후 IF-06 호출. 호출 실패는 처리 흐름에 영향을 주지 않는다 (로그만 남김).
+     // */
+    // private void notifyAgentStatus(Map<String, Object> ctx, String stepCd, String statusCd) {
+        // if (Boolean.TRUE.equals(ctx.get(AGENT_STATUS_SKIP))) {
+            // return;
+        // }
+        // String agentStatus = agentStatusOf(ctx, stepCd, statusCd);
+        // if (agentStatus == null) {
+            // return;
+        // }
+        // String oid = str(ctx.get(PARTREQ_OID));
+        // try {
+            // Map<String, Object> res = ifClient.sendAgentStatus(oid, agentStatus);
+            // String resultCd = res == null ? null : str(res.get(RESULT_CD));
+            // if (!isSuccessCode(resultCd)) {
+                // LOG.warn("[TRANSFER] IF-06 처리상태 입력 실패 응답 PARTREQ_OID={}, AGENT_STATUS={}, RESULT_CD={}, RESULT_MSG={}",
+                        // oid, agentStatus, resultCd, res.get(RESULT_MSG));
+            // }
+        // } catch (RuntimeException e) {
+            // LOG.error("[TRANSFER] IF-06 처리상태 입력 호출 오류 PARTREQ_OID={}, AGENT_STATUS={}", oid, agentStatus, e);
+        // }
+    // }
 
     /**
      * INTAKE 실패 이력 기록.

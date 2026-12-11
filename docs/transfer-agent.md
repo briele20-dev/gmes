@@ -39,7 +39,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | 3 | 이체 반려 요청 | Agent → EMS | 반려 발생 시 | `rejectTransfer()` | PARTREQ_OID, TRANS_REJT_REASON(반려사유) |
 | 4 | EMS 재고 원복 요청 | Agent → EMS | 반품, 택배 0수량 건의 ERP 재고 역이체 성공 후, `STOCK_RESTORE_FCT` 적재 후 | `restoreToBin()` | Bin 요청 필드 (아래) |
 | 5 | 후속처리(반품, 택배 0건) 대상 조회 | Agent → EMS | 1분 주기 | `getFollowUpTargets()` | 없음 |
-| 6 | Agent 처리상태 입력 요청 | Agent → EMS | 상태 이력(STOCK_PROCESS_FCT) 등록/갱신 시 (5.5-1) | `sendAgentStatus()` | PARTREQ_OID, AGENT_STATUS(P 처리중 / Y 처리완료 / F 처리실패) |
+| 6 | Agent 처리상태 입력 요청 | (사용안함, 주석 처리)  Agent → EMS | 상태 이력(STOCK_PROCESS_FCT) 등록/갱신 시 (5.5-1) | `sendAgentStatus()` | PARTREQ_OID, AGENT_STATUS(P 처리중 / Y 처리완료 / F 처리실패) |
 | 7 | 이체요청 정보 전달 (이체 / 역이체) | Agent → ERP | 가용재고 확인 후 / 원이체 역변환 후 | `sendTransferToErp()` | PARTREQ_OID, PI_* 필드 |
 
 **2·4번 IF Bin 요청 필드** (`BIN_REQUEST_FIELDS`)
@@ -287,7 +287,9 @@ ERP 이체(신규이체)와 ERP 역이체(후속처리)가 위 표의 "반려 �
 
 가용재고 부족 등 처리 과정에서 생긴 반려도 같은 3번 IF로 반려사유 필드에 담아 보냅니다.
 
-### 5.5-1 Agent 처리상태 입력 (IF-06)
+### 5.5-1 Agent 처리상태 입력 (IF-06) - 사용안함
+
+> **현재 사용하지 않습니다.** 호출 코드(`TransferStepSupport.notifyAgentStatus`, `TransferIfClient.sendAgentStatus`)와 경로 설정(`transfer.if.ems.path.agent-status`)을 주석 처리했습니다. 아래는 다시 사용할 때를 위한 설계입니다.
 
 `STOCK_PROCESS_FCT` 이력을 등록(insert)하거나 갱신(update)할 때마다 처리유형, `STEP_CD`, `STATUS_CD`로 처리상태를 판단해 EMS에 입력 요청(IF-06)을 보냅니다 (`TransferStepSupport.agentStatusOf` / `notifyAgentStatus`).
 
