@@ -191,7 +191,7 @@ STOCK_MAPPING   가용재고 = 총재고 - 라인재고
                 가용재고 >= 요청수량   → 전량이체 (이체수량 = 요청수량)
                 가용재고 < 요청수량    → REJECTED → GEMS_REJECT (가용재고 부족, 부분이체 없음)
   ↓
-ERP_MAPPING     필드 매핑 + 코드 매핑 → STOCK_MAPPED_FCT 의 PI_* 갱신   SUCCESS / ERROR
+ERP_MAPPING     필드 매핑 + 코드 매핑 → STOCK_MAPPED_FCT 의 PI_* 갱신   SUCCESS / REJECTED
   ↓
 ERP_TRANSFER    7번 IF: ERP 이체정보 전달                   SUCCESS / ERROR / UNKNOWN
                 ERP가 실패로 응답 → GEMS_REJECT (반려사유 = 응답 메시지, 없으면 ERP_FAIL 문구)
@@ -205,7 +205,7 @@ GEMS_APPROVAL   2번 IF: EMS To Bin 변경(세 번째 자리 8) 및 이체승인
   - INTAKE ERROR는 중복·보류 판단에 쓰이지 않으므로, 다음 실행 때 같은 건을 신규로 다시 처리합니다. 이때 `STOCK_NEW_FCT` 행은 전체 값으로 갱신됩니다.
 - STOCK_MAPPING 단계의 RESULT_MSG에는 총재고, 라인재고, 가용재고, 요청수량, 이체수량, 이체유형이 남습니다.
 - ERP_TRANSFER 실패 처리는 5.5의 반려 규칙을 따릅니다. ERP가 실패로 응답하면 반려하고, 연결 실패, 5xx, 타임아웃(UNKNOWN)이면 다음 배치 때 `ERP_TRANSFER`만 재시도합니다 (5.5의 재시도 규칙).
-- ERP_MAPPING 실패(코드 매핑 없음 등)는 마스터 데이터 문제일 가능성이 높아 반려하지 않고 ERROR로 남깁니다. 마스터를 보완하면 다음 실행 때 재처리됩니다.
+- ERP_MAPPING 실패(코드 매핑 없음 등)는 이체 요청을 보낼 수 없으므로 반려합니다. 이력을 `REJECTED`로 바꾸고 `ERP_MAPPING` 문구를 `AGENT_REJT_REASON`에 저장한 뒤 EMS에 반려 요청(IF-03)을 보냅니다.
 - GEMS_APPROVAL이 실패하면 ERP 이체는 이미 끝난 상태이므로 반려하지 않고, 다음 배치 때 승인만 재시도합니다 (최대 2회, 5.5의 재시도 규칙).
 
 ### 5.4 ERP 변환 (`buildErpMapped`)
@@ -220,7 +220,7 @@ GEMS_APPROVAL   2번 IF: EMS To Bin 변경(세 번째 자리 8) 및 이체승인
    | `PI_TWER` | `TO_SITEID`(To 사업장 코드) = `GEMS_TO_SITEID` | `ERP_PLANT` |
    | `PI_TLGO` | `TO_SITEID`(To 사업장 코드) = `GEMS_TO_SITEID` (같은 행) | `ERP_SL` |
 
-   조회 결과(중복 제거)가 정확히 1건이 아니면 ERP_MAPPING ERROR입니다. 키 값이 비었거나, 매핑이 없거나, 같은 코드에 ERP 값이 둘 이상이면 모두 해당합니다. 코드 매핑은 필드 매핑 뒤에 하므로 같은 필드가 `STOCK_FIELD_MAP_MST`에 있어도 코드 매핑 값이 우선합니다.
+   조회 결과(중복 제거)가 정확히 1건이 아니면 ERP_MAPPING 실패(반려)입니다. 키 값이 비었거나, 매핑이 없거나, 같은 코드에 ERP 값이 둘 이상이면 모두 해당합니다. 코드 매핑은 필드 매핑 뒤에 하므로 같은 필드가 `STOCK_FIELD_MAP_MST`에 있어도 코드 매핑 값이 우선합니다.
 3. **이체수량**: 부분이체가 없으므로 `PI_MENGE`는 필드 매핑대로 요청수량(`TRANS_QTY`)입니다.
 4. **기본값**: `PI_BWTAR`, `PI_EKGRP`, `PI_EKORG`, `PI_ZZPURCHASER_ID`가 비어 있으면 properties 기본값을 씁니다.
 5. **필수값 확인**: `PI_FWER`, `PI_FLGO`, `PI_TWER`, `PI_TLGO`, `PI_MATNR`, `PI_MENGE` 중 하나라도 비어 있으면 ERROR입니다.
@@ -257,12 +257,11 @@ ERP에는 `ERP_REQUEST_FIELDS`에 정의한 `PARTREQ_OID`와 PI_* 필드 10개�
 | IF_RESULT_FAIL | 상대가 실패 `RESULT_CD`로 응답 | ERROR |
 | IF_CALL_ERROR | IF 호출 중 기타 예외 | ERROR |
 | INTAKE_FAIL | 적재(INTAKE) 오류 | ERROR |
-| ERP_MAPPING_FAIL | ERP 변환 오류 (코드/필드 매핑 마스터 누락 등) | ERROR |
 | DATA_NOT_FOUND | 변환 데이터, 원이체 등 필요한 데이터 없음 | ERROR / ERROR_CONFIRMED |
 | BIN_CONVERT_FAIL | To Bin 변환 오류 (형식 불일치) | ERROR |
 | SYSTEM_ERROR | 그 외 시스템 오류 (현재 코드에서는 사용하지 않는 예비 코드) | ERROR |
 
-- 반려 문구는 `MSG_TYPE_CD = 'REJECT'`에서 단계 코드(`STOCK_CHECK`, `ERP_MAPPING`, `ORIGINAL_TRANSFER_CHECK`)로 조회합니다. 가용재고 부족과 가용재고 없음은 `STOCK_CHECK`, 후속처리 원이체 미확인은 `ORIGINAL_TRANSFER_CHECK`를 씁니다. `ERP_MAPPING`, `ERROR`, `ERROR_CONFIRMED` 문구는 마스터에 등록만 되어 있고 아직 코드에서 조회하지 않습니다.
+- 반려 문구는 `MSG_TYPE_CD = 'REJECT'`에서 단계 코드(`STOCK_CHECK`, `ERP_MAPPING`, `ORIGINAL_TRANSFER_CHECK`)로 조회합니다. 가용재고 부족과 가용재고 없음은 `STOCK_CHECK`, 후속처리 원이체 미확인은 `ORIGINAL_TRANSFER_CHECK`를 씁니다. 신규이체의 ERP 변환 오류(코드/필드 매핑 마스터 누락 등)는 반려 대상이며 `ERP_MAPPING` 문구로 반려합니다(`ERP_MAPPING` 이력을 `REJECTED`로 바꾸고 EMS에 반려 요청). `ERROR`, `ERROR_CONFIRMED` 문구는 마스터에 등록만 되어 있고 아직 코드에서 조회하지 않습니다.
 - 상태 갱신 자체가 실패하면 `IN_PROGRESS`가 남습니다. ERP_TRANSFER, GEMS_RESTORE라면 다음 실행 때 보류 대상이 되므로 이중 처리를 막을 수 있습니다.
 
 **재시도 규칙 (IF 응답 오류, 타임아웃)**
@@ -277,7 +276,7 @@ ERP에는 `ERP_REQUEST_FIELDS`에 정의한 `PARTREQ_OID`와 PI_* 필드 10개�
 - 실패 횟수는 `STOCK_PROCESS_FCT`에서 같은 PARTREQ_OID, 처리유형, 단계의 ERROR / UNKNOWN / ERROR_CONFIRMED 이력 건수로 셉니다 (`countStepFailures`).
 - 재시도는 같은 PROCESS_ID로 이력을 이어 남기고 실패한 단계부터 다시 합니다. `selectRetryTarget`이 가장 최근에 실패한 `ERP_TRANSFER` / `GEMS_REJECT` 이력을 찾습니다. ERP_TRANSFER는 `STOCK_MAPPED_FCT`에 저장된 변환 데이터를, GEMS_REJECT(신규이체만)는 같은 처리의 REJECTED 이력에 저장된 `AGENT_REJT_REASON`을 그대로 씁니다. GEMS_APPROVAL, GEMS_RESTORE는 ERP 이체 성공 이력(`ERP_DONE_PROCESS_ID`)으로 찾아 이어서 합니다.
 - **주의**: ERP_TRANSFER가 타임아웃(UNKNOWN)이어도 재시도합니다. ERP가 같은 PARTREQ_OID를 중복 요청으로 걸러내지 못하면 이중 이체가 될 수 있습니다. ERP 이체가 `IN_PROGRESS`로 남은 경우(이력 갱신 실패)는 기존처럼 보류하고 수동 확인합니다.
-- INTAKE, STOCK_MAPPING, ERP_MAPPING 같은 내부 단계의 오류는 이 규칙의 대상이 아니며 기존대로 다음 배치에서 다시 처리합니다.
+- INTAKE 같은 내부 단계의 오류는 이 규칙의 대상이 아니며 기존대로 다음 배치에서 다시 처리합니다.
 
 **외부 IF 실패 시 반려 규칙 (IF-03, `rejectOnStepFailure`)**
 

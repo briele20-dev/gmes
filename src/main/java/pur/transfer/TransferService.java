@@ -246,10 +246,9 @@ public class TransferService {
             mapped = buildErpMapped(ctx, newRow, availQty, fieldMaps);
             repository.updateMapped(mapped);
         } catch (RuntimeException e) {
-            // 마스터 데이터 문제일 가능성이 높아 반려하지 않고 ERROR -> 마스터 보완 후 다음 실행 때 재처리
-            LOG.error("[TRANSFER] ERP 변환 실패 PARTREQ_OID={}", oid, e);
-            step.updateErrorLog(ctx, logId, ERR_ERP_MAPPING_FAIL, e.getMessage());
-            return OUT_ERROR;
+            // ERP 변환 오류(코드/필드 매핑 마스터 누락 등) : 이체 요청을 보낼 수 없으므로 반려 (IF-03)
+            LOG.error("[TRANSFER] ERP 변환 실패 -> 반려 PARTREQ_OID={}", oid, e);
+            return rejectAtStep(ctx, logId, e.getMessage(), MSG_CD_ERP_MAPPING, DEFAULT_MSG_ERP_MAPPING);
         }
         step.updateLog(ctx, logId, STATUS_SUCCESS, null, null, null);
 
