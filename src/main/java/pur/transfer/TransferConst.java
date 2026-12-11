@@ -108,7 +108,21 @@ public final class TransferConst {
     public static final String STATUS_CD           = "STATUS_CD";
     public static final String RESULT_CD           = "RESULT_CD";           // 외부 응답코드
     public static final String RESULT_MSG          = "RESULT_MSG";          // 외부 응답메시지
-    public static final String AGENT_REJT_REASON   = "AGENT_REJT_REASON";   // Agent 작성 반려사유 (REJECTED / ERROR 이력에 저장)
+    public static final String AGENT_REJT_REASON   = "AGENT_REJT_REASON";   // Agent 작성 반려사유 (REJECTED 이력에 저장)
+    public static final String AGENT_ERR_CD        = "AGENT_ERR_CD";        // Agent 분류 오류 코드 (ERROR / UNKNOWN 이력에 저장)
+
+    /* ----- AGENT_ERR_CD 오류 코드 (STOCK_MSG_MAP_MST MSG_TYPE_CD = 'ERROR_CD' 에 설명 등록) ----- */
+    public static final String ERR_IF_CONN_FAIL     = "IF_CONN_FAIL";      // IF 연결 실패 (상대 서버에 연결하지 못함)
+    public static final String ERR_IF_TIMEOUT       = "IF_TIMEOUT";        // IF 응답 대기 타임아웃 (상대 처리 여부 모름)
+    public static final String ERR_IF_HTTP_5XX      = "IF_HTTP_5XX";       // 상대 서버 오류 (HTTP 5xx)
+    public static final String ERR_IF_HTTP_4XX      = "IF_HTTP_4XX";       // 상대가 요청 거절 (HTTP 4xx)
+    public static final String ERR_IF_RESULT_FAIL   = "IF_RESULT_FAIL";    // 상대가 실패 RESULT_CD 로 응답
+    public static final String ERR_IF_CALL_ERROR    = "IF_CALL_ERROR";     // IF 호출 중 기타 예외
+    public static final String ERR_INTAKE_FAIL      = "INTAKE_FAIL";       // 적재 오류 (INTAKE)
+    public static final String ERR_ERP_MAPPING_FAIL = "ERP_MAPPING_FAIL";  // ERP 변환 오류 (코드/필드 매핑 마스터 누락 등)
+    public static final String ERR_DATA_NOT_FOUND   = "DATA_NOT_FOUND";    // 처리에 필요한 데이터 없음
+    public static final String ERR_BIN_CONVERT_FAIL = "BIN_CONVERT_FAIL";  // To Bin 변환 오류
+    public static final String ERR_SYSTEM_ERROR     = "SYSTEM_ERROR";      // 그 외 시스템 오류
     /* ----- IF-06 Agent 처리상태 입력 요청 ----- */
     public static final String AGENT_STATUS            = "AGENT_STATUS";   // 요청 필드 : 처리 상태
     public static final String AGENT_STATUS_PROCESSING = "P";              // 처리 중
@@ -171,11 +185,16 @@ public final class TransferConst {
 
     /* ----- STOCK_MSG_MAP_MST 반려 메시지 (마스터에 없으면 기본 문구 사용) ----- */
     public static final String MSG_TYPE_REJECT    = "REJECT";
+    public static final String MSG_CD_STOCK_CHECK = "STOCK_CHECK";                // 가용재고 부족 반려
+    public static final String MSG_CD_ORIGINAL_TRANSFER_CHECK = "ORIGINAL_TRANSFER_CHECK";   // 원이체 미확인 (후속처리)
     public static final String MSG_CD_DUPLICATE   = "DUPLICATE";
     public static final String MSG_CD_NO_STOCK    = "NO_STOCK";
     public static final String MSG_CD_INVALID_QTY = "INVALID_QTY";
     public static final String MSG_CD_SHORT_STOCK = "SHORT_STOCK";
 
+    public static final String DEFAULT_MSG_STOCK_CHECK = "가용재고가 요청 수량보다 부족하여 반려합니다.";
+    public static final String DEFAULT_MSG_ORIGINAL_TRANSFER_CHECK =
+            "원이체 건이 확인되지 않아 수동 이체된 건으로 추정됩니다. 역이체 및 원복 처리를 수동으로 진행해주세요.";
     public static final String DEFAULT_MSG_DUPLICATE   = "중복 이체 청구";
     public static final String DEFAULT_MSG_NO_STOCK    = "가용재고 없음";
     public static final String DEFAULT_MSG_INVALID_QTY = "요청수량 오류";
@@ -190,7 +209,7 @@ public final class TransferConst {
 
     public static final String DEFAULT_MSG_ERP_FAIL           = "ERP 재고 이체 실패";
     public static final String DEFAULT_MSG_REVERSE_FAIL       = "ERP 재고 역이체 실패";
-    public static final String DEFAULT_MSG_ORIGINAL_NOT_FOUND = "원이체 내역 없음";
+    public static final String DEFAULT_MSG_ORIGINAL_NOT_FOUND = DEFAULT_MSG_ORIGINAL_TRANSFER_CHECK;
     public static final String DEFAULT_MSG_MAPPING_FAIL       = "역이체 변환 실패";
 
     /* =====================================================================

@@ -243,9 +243,26 @@ ERP에는 `ERP_REQUEST_FIELDS`에 정의한 `PARTREQ_OID`와 PI_* 필드 10개�
 | 요청 후 응답 대기 중 타임아웃 (상대 처리 여부를 모름) | UNKNOWN | 아니요 (다음 배치 때 재시도) |
 
 - 응답의 `RESULT_CD`, `RESULT_MSG`를 이력에 저장합니다.
-- `AGENT_REJT_REASON`은 Agent가 작성한 반려사유(담당자에게 전송할 문구)이며 반려(`REJECTED`) 이력과 기술 오류(`ERROR`) 이력에 저장합니다. 기술 오류는 오류 메시지(`RESULT_MSG`, 없으면 "기술 오류")를 저장합니다. 그 외 이력에서는 비워 둡니다.
+- `AGENT_REJT_REASON`은 Agent가 작성한 반려사유(담당자에게 전송할 문구)이며 `STATUS_CD = REJECTED`인 이력에만 저장합니다. 기술 오류는 `AGENT_ERR_CD`에 따로 저장합니다(아래 표). 그 외 이력에서는 둘 다 비워 둡니다.
   - 신규이체: REJECTED 이력을 남긴 뒤 같은 사유로 EMS 반려(`GEMS_REJECT`)를 보냅니다.
   - 후속처리(반품, 택배 0개): EMS로 반려를 보내지 않고 REJECTED 이력에만 저장합니다. 중복 판단은 REJECTED 이력(`REJECTED_CNT`)으로 합니다.
+- `AGENT_ERR_CD`는 `STATUS_CD`가 `ERROR` 또는 `UNKNOWN`인 이력에 Agent가 분류한 오류 코드를 저장합니다. `ERROR_CONFIRMED`로 바뀌어도 기존 코드를 유지하고, 반려(`REJECTED`)로 바뀌면 비웁니다. 코드 설명은 `STOCK_MSG_MAP_MST`의 `MSG_TYPE_CD = 'ERROR_CD'` 행입니다(`db/STOCK_MSG_MAP_MST_SEED.sql`).
+
+| AGENT_ERR_CD | 발생 상황 | STATUS_CD |
+|---|---|---|
+| IF_CONN_FAIL | IF 연결 실패 (연결 거부, 연결 타임아웃 등) | ERROR |
+| IF_TIMEOUT | IF 응답 대기 타임아웃 | UNKNOWN |
+| IF_HTTP_5XX | 상대 서버 오류 (HTTP 5xx) | ERROR |
+| IF_HTTP_4XX | 상대가 요청을 거절 (HTTP 4xx) | ERROR |
+| IF_RESULT_FAIL | 상대가 실패 `RESULT_CD`로 응답 | ERROR |
+| IF_CALL_ERROR | IF 호출 중 기타 예외 | ERROR |
+| INTAKE_FAIL | 적재(INTAKE) 오류 | ERROR |
+| ERP_MAPPING_FAIL | ERP 변환 오류 (코드/필드 매핑 마스터 누락 등) | ERROR |
+| DATA_NOT_FOUND | 변환 데이터, 원이체 등 필요한 데이터 없음 | ERROR / ERROR_CONFIRMED |
+| BIN_CONVERT_FAIL | To Bin 변환 오류 (형식 불일치) | ERROR |
+| SYSTEM_ERROR | 그 외 시스템 오류 (현재 코드에서는 사용하지 않는 예비 코드) | ERROR |
+
+- 반려 문구는 `MSG_TYPE_CD = 'REJECT'`에서 단계 코드(`STOCK_CHECK`, `ERP_MAPPING`, `ORIGINAL_TRANSFER_CHECK`)로 조회합니다. 가용재고 부족과 가용재고 없음은 `STOCK_CHECK`, 후속처리 원이체 미확인은 `ORIGINAL_TRANSFER_CHECK`를 씁니다. `ERP_MAPPING`, `ERROR`, `ERROR_CONFIRMED` 문구는 마스터에 등록만 되어 있고 아직 코드에서 조회하지 않습니다.
 - 상태 갱신 자체가 실패하면 `IN_PROGRESS`가 남습니다. ERP_TRANSFER, GEMS_RESTORE라면 다음 실행 때 보류 대상이 되므로 이중 처리를 막을 수 있습니다.
 
 **재시도 규칙 (IF 응답 오류, 타임아웃)**
