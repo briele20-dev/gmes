@@ -190,6 +190,11 @@ public final class TransferConst {
 
     /* ----- STOCK_MSG_MAP_MST 반려 메시지 (마스터에 없으면 기본 문구 사용) ----- */
     public static final String MSG_TYPE_REJECT    = "REJECT";
+    public static final String MSG_TYPE_ERROR     = "ERROR";   // 기술 오류 안내 문구 (MSG_CD = ERROR / ERROR_CONFIRMED)
+    public static final String MSG_CD_ERROR            = "ERROR";            // ERROR, UNKNOWN 이력의 AGENT_REJT_REASON 문구
+    public static final String MSG_CD_ERROR_CONFIRMED  = "ERROR_CONFIRMED";  // 재시도 초과 최종 오류 확정 이력의 문구
+    public static final String DEFAULT_MSG_ERROR           = "기술 오류로 처리가 실패하였습니다. 다음 배치에서 자동 재시도할 예정입니다.";
+    public static final String DEFAULT_MSG_ERROR_CONFIRMED = "기술 오류로 2회 재시도 하였으나 최종 실패하였습니다. 관리자에게 문의해 주세요.";
     public static final String MSG_CD_ERP_MAPPING = "ERP_MAPPING";                // ERP 코드 매핑 정보 없음 반려
     public static final String MSG_CD_STOCK_CHECK = "STOCK_CHECK";                // 가용재고 부족 반려
     public static final String MSG_CD_ORIGINAL_TRANSFER_CHECK = "ORIGINAL_TRANSFER_CHECK";   // 원이체 미확인 (후속처리)

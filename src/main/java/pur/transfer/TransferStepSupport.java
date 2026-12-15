@@ -76,11 +76,41 @@ public class TransferStepSupport {
         log.put(STATUS_CD, statusCd);
         log.put(RESULT_CD, resultCd);
         log.put(RESULT_MSG, cut(resultMsg));
-        log.put(AGENT_REJT_REASON, cut(agentRejtReason));
+        log.put(AGENT_REJT_REASON, cut(errorReason(statusCd, agentRejtReason)));
         log.put(AGENT_ERR_CD, agentErrCd);
         Long logId = repository.insertProcessLog(log);
         // [IF-06 사용안함] notifyAgentStatus(ctx, stepCd, statusCd);
         return logId;
+    }
+
+    /**
+     * 기술 오류 이력의 AGENT_REJT_REASON 문구.
+     * 사유가 따로 넘어오면 그대로 쓰고, 없을 때 STATUS_CD 로 STOCK_MSG_MAP_MST(MSG_TYPE_CD = ERROR) 문구를 쓴다.
+     *   ERROR, UNKNOWN(AGENT_ERR_CD 저장 건) : MSG_CD = ERROR
+     *   ERROR_CONFIRMED (재시도 초과 최종 오류) : MSG_CD = ERROR_CONFIRMED
+     * 그 외 상태는 넘어온 값을 그대로 쓴다 (REJECTED 의 반려사유 등).
+     */
+    private String errorReason(String statusCd, String agentRejtReason) {
+        if (!isBlank(agentRejtReason)) {
+            return agentRejtReason;
+        }
+        if (STATUS_ERROR.equals(statusCd) || STATUS_UNKNOWN.equals(statusCd)) {
+            return errorMessage(MSG_CD_ERROR, DEFAULT_MSG_ERROR);
+        }
+        if (STATUS_ERROR_CONFIRMED.equals(statusCd)) {
+            return errorMessage(MSG_CD_ERROR_CONFIRMED, DEFAULT_MSG_ERROR_CONFIRMED);
+        }
+        return agentRejtReason;
+    }
+
+    private String errorMessage(String msgCd, String defaultText) {
+        try {
+            String text = repository.selectMessage(MSG_TYPE_ERROR, msgCd);
+            return isBlank(text) ? defaultText : text;
+        } catch (RuntimeException e) {
+            LOG.warn("[TRANSFER] 오류 문구 조회 실패 MSG_CD={}", msgCd, e);
+            return defaultText;
+        }
     }
 
     /** 기술 오류(ERROR) 이력 등록 : Agent 오류 코드 저장 */
@@ -106,7 +136,7 @@ public class TransferStepSupport {
         log.put(STATUS_CD, statusCd);
         log.put(RESULT_CD, resultCd);
         log.put(RESULT_MSG, cut(resultMsg));
-        log.put(AGENT_REJT_REASON, cut(agentRejtReason));
+        log.put(AGENT_REJT_REASON, cut(errorReason(statusCd, agentRejtReason)));
         log.put(AGENT_ERR_CD, agentErrCd);
         repository.updateProcessLog(log);
         // // SUCCESS 는 STEP_CD 에 따라 결과가 달라 이력에서 STEP_CD 를 조회한다 (그 외 상태는 STEP_CD 무관)
