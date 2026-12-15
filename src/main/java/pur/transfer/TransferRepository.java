@@ -39,6 +39,37 @@ public class TransferRepository {
         return sqlSession.update(NS + "mergeStockRestore", restoreRow);
     }
 
+    /* ---------------- 실행 락 (STOCK_AGENT_LOCK) ---------------- */
+
+    /** 락 행이 없으면 생성 (소유자 없는 상태). 동시에 생성하면 한쪽은 유니크 오류가 날 수 있다. */
+    public int insertLockIfMissing(String lockNm) {
+        Map<String, Object> param = new HashMap<String, Object>();
+        param.put("LOCK_NM", lockNm);
+        return sqlSession.update(NS + "insertLockIfMissing", param);
+    }
+
+    /** 락 선점 시도. 소유자가 없거나 만료된 경우에만 1건 갱신된다 (Oracle 행 잠금으로 원자적). */
+    public int acquireLock(Map<String, Object> param) {
+        return sqlSession.update(NS + "acquireLock", param);
+    }
+
+    /** 락 만료 시각 연장 (내 토큰일 때만). 0건이면 락을 잃은 것 */
+    public int renewLock(Map<String, Object> param) {
+        return sqlSession.update(NS + "renewLock", param);
+    }
+
+    /** 락 해제 (내 토큰일 때만) */
+    public int releaseLock(Map<String, Object> param) {
+        return sqlSession.update(NS + "releaseLock", param);
+    }
+
+    /** 현재 락 상태 (안내 메시지용) */
+    public Map<String, Object> selectLock(String lockNm) {
+        Map<String, Object> param = new HashMap<String, Object>();
+        param.put("LOCK_NM", lockNm);
+        return sqlSession.selectOne(NS + "selectLock", param);
+    }
+
     /** 신규 팩트 적재 (기존 건이면 최신 EMS 값으로 갱신) */
     public int mergeNew(Map<String, Object> newRow) {
         return sqlSession.update(NS + "mergeStockNew", newRow);

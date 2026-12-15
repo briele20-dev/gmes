@@ -8,6 +8,7 @@
 --   3. STOCK_MAPPED_FCT     재고이체 변환 팩트 (ERP 요청 데이터, 처리 단위 헤더)
 --   4. STOCK_PROCESS_FCT    재고이체 상태 이력
 --   4-1. STOCK_RESTORE_FCT  재고이체 원복 팩트 (ERP 역이체 성공 시 저장)
+--   4-2. STOCK_AGENT_LOCK   프로세스 실행 락 (배치/챗봇/다중 서버 동시 실행 방지)
 --   5. STOCK_FIELD_MAP_MST / STOCK_CODE_MAP_MST / STOCK_MSG_MAP_MST  매핑 마스터
 --
 -- PK
@@ -34,6 +35,7 @@
 -- ---------------------------------------------------------------------
 -- (기존 환경 재생성 시) 자식 -> 부모 순서로 삭제 후 아래 CREATE 실행
 -- ---------------------------------------------------------------------
+-- DROP TABLE STOCK_AGENT_LOCK;
 -- DROP TABLE STOCK_RESTORE_FCT;
 -- DROP TABLE STOCK_PROCESS_FCT;
 -- DROP TABLE STOCK_MAPPED_FCT;
@@ -181,6 +183,29 @@ CREATE TABLE STOCK_RESTORE_FCT (
     CONSTRAINT FK_STOCK_RESTORE_03 FOREIGN KEY (PARTREQ_OID) REFERENCES STOCK_NEW_FCT (PARTREQ_OID)
 );
 CREATE INDEX IX_STOCK_RESTORE_FCT_01 ON STOCK_RESTORE_FCT (PROCESS_ID);
+
+-- 4-2. STOCK_AGENT_LOCK 프로세스 실행 락 테이블
+--    신규이체(TRANSFER_NEW) / 후속처리(TRANSFER_FOLLOWUP) 프로세스는 동시에 한 번만 실행된다.
+--    RUN_TOKEN 이 NULL 이거나 EXPIRE_DT 가 지났으면 빈 락이다. 실행 중에는 건마다 EXPIRE_DT 를 연장한다.
+--    락 행이 없어도 Agent 가 자동 생성하지만, 아래 기초 데이터를 미리 넣어두는 것을 권장한다.
+CREATE TABLE STOCK_AGENT_LOCK (
+    LOCK_NM              VARCHAR2(50)   NOT NULL,  -- 락 이름 (TRANSFER_NEW / TRANSFER_FOLLOWUP)
+    RUN_TOKEN            VARCHAR2(100),            -- 실행 토큰 (서버명:UUID). NULL = 실행 중 아님
+    EXEC_TYPE_CD         VARCHAR2(10),             -- 실행 유형 (BATCH / MANUAL)
+    OWNER_NM             VARCHAR2(100),            -- 실행 중인 서버(호스트명)
+    START_DT             DATE,                     -- 실행 시작일시
+    EXPIRE_DT            DATE,                     -- 락 만료일시 (이 시각이 지나면 다른 실행이 선점 가능)
+    CONSTRAINT PK_STOCK_AGENT_LOCK PRIMARY KEY (LOCK_NM)
+);
+COMMENT ON TABLE  STOCK_AGENT_LOCK              IS '재고이체 Agent 프로세스 실행 락';
+COMMENT ON COLUMN STOCK_AGENT_LOCK.LOCK_NM      IS '락 이름 (TRANSFER_NEW: 신규이체, TRANSFER_FOLLOWUP: 후속처리)';
+COMMENT ON COLUMN STOCK_AGENT_LOCK.RUN_TOKEN    IS '실행 토큰 (서버명:UUID). NULL 이면 실행 중 아님';
+COMMENT ON COLUMN STOCK_AGENT_LOCK.EXEC_TYPE_CD IS '실행 유형 (BATCH: 배치, MANUAL: 즉시 실행)';
+COMMENT ON COLUMN STOCK_AGENT_LOCK.OWNER_NM     IS '실행 중인 서버(호스트명)';
+COMMENT ON COLUMN STOCK_AGENT_LOCK.START_DT     IS '실행 시작일시';
+COMMENT ON COLUMN STOCK_AGENT_LOCK.EXPIRE_DT    IS '락 만료일시 (건마다 연장, 비정상 종료 시 이 시각 이후 자동 해제)';
+INSERT INTO STOCK_AGENT_LOCK (LOCK_NM) VALUES ('TRANSFER_NEW');
+INSERT INTO STOCK_AGENT_LOCK (LOCK_NM) VALUES ('TRANSFER_FOLLOWUP');
 
 -- 5. STOCK_FIELD_MAP_MST 재고이체 필드 매핑 마스터
 CREATE TABLE STOCK_FIELD_MAP_MST (

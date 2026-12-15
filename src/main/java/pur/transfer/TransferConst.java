@@ -134,6 +134,12 @@ public final class TransferConst {
     public static final String EXEC_TYPE_BATCH     = "BATCH";               // 배치(스케줄) 실행
     public static final String EXEC_TYPE_MANUAL    = "MANUAL";              // 즉시 실행 (챗봇 등 수동 요청)
 
+    /* ---- 실행 락 (STOCK_AGENT_LOCK) : 배치/챗봇/다중 서버 동시 실행 방지 ---- */
+    public static final String LOCK_TRANSFER       = "TRANSFER_NEW";        // 신규이체 프로세스 락 이름
+    public static final String LOCK_FOLLOWUP       = "TRANSFER_FOLLOWUP";   // 후속처리 프로세스 락 이름
+    public static final String RESULT_ALREADY_RUNNING = "ALREADY_RUNNING";  // 다른 실행이 진행 중이라 건너뜀
+    public static final String RESULT_LOCK_LOST    = "LOCK_LOST";           // 실행 중 락을 잃어 중단
+
     /* ----- PROCESS_TYPE_CD 처리유형 ----- */
     public static final String PROCESS_TYPE_NEW_TRANSFER  = "NEW_TRANSFER";  // 신규이체
     public static final String PROCESS_TYPE_RETURN        = "RETURN";        // 반품

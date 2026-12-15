@@ -21,11 +21,12 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | `src/main/java/.../transfer/TransferService.java` | 신규이체 프로세스 `runTransferProcess()` |
 | `src/main/java/.../transfer/TransferFollowUpService.java` | 후속처리(반품, 택배 0건) 프로세스 `runFollowUpProcess()` |
 | `src/main/java/.../transfer/TransferStepSupport.java` | 두 프로세스 공통: 외부 IF 단계 실행, 상태 이력, 반려 규칙, To Bin 요청 구성 |
+| `src/main/java/.../transfer/TransferLockSupport.java` | 프로세스 실행 락(`STOCK_AGENT_LOCK`) 선점, 연장, 해제 |
 | `src/main/java/.../transfer/TransferUtils.java` | Map 값 변환 유틸 |
 | `src/main/java/.../transfer/TransferScheduler.java` | 후속처리 1분 주기 실행 |
 | `src/main/java/.../transfer/TransferController.java` | 수동 실행용 REST 엔드포인트 |
 | `src/main/resources/sqlmap/bp/pur/transfer/transfer-agent.xml` | MyBatis SQL 매퍼 |
-| `src/main/resources/db/STOCK_TRANSFER_DDL.sql` | 테이블 7개, 시퀀스 3개, PK/FK, 기준 데이터 예시 |
+| `src/main/resources/db/STOCK_TRANSFER_DDL.sql` | 테이블 8개, 시퀀스 3개, PK/FK, 기준 데이터 예시 |
 | `src/main/resources/config/transfer-if.properties` | EMS/ERP URL, ERP 기본값 설정 |
 
 ---
@@ -337,6 +338,29 @@ ERP 이체(신규이체)와 ERP 역이체(후속처리)가 위 표의 "반려 �
 
 외부 IF 호출이 섞여 있어서 `@Transactional`로 묶지 않습니다. 하나로 묶으면 DB는 롤백되는데 EMS/ERP에는 이미 반영되어 데이터가 어긋날 수 있습니다. 그리고 `IN_PROGRESS` 이력이 외부 호출 전에 바로 커밋되어야 결과 미확인 건을 추적할 수 있습니다.
 
+### 5.9 동시 실행 방지 (실행 락)
+
+배치(스케줄러)와 챗봇 즉시 실행(`POST .../run`, `POST .../follow-up/run`)이 겹치거나 WAS 2대에서 동시에 실행되어도 같은 프로세스는 한 번에 하나만 돕니다. 로드밸런싱과 Active-Standby 모두 같은 방식입니다.
+
+- 락은 DB 테이블 `STOCK_AGENT_LOCK`에 두고, 신규이체(`TRANSFER_NEW`)와 후속처리(`TRANSFER_FOLLOWUP`)는 서로 독립입니다.
+- 실행 시작 때 락 행을 `UPDATE`로 선점합니다. 소유자가 없거나 만료된 경우에만 성공하고, 동시에 시도하면 Oracle 행 잠금 때문에 한쪽만 성공합니다. 같은 JVM 안의 중복 호출도 같은 방식으로 막힙니다.
+- 선점에 실패하면 기다리지 않고 바로 아래 응답을 돌려줍니다. 챗봇은 `RESULT=ALREADY_RUNNING`이면 `MESSAGE`를 사용자에게 보여주면 됩니다. 스케줄러는 건너뛰고 다음 주기에 다시 실행합니다.
+
+```json
+{
+  "RESULT": "ALREADY_RUNNING",
+  "MESSAGE": "현재 재고 이체 처리가 진행 중입니다. 잠시 후 다시 요청해 주세요.",
+  "RUNNING_EXEC_TYPE": "BATCH",
+  "RUNNING_SINCE": "2026-12-14 14:00:12",
+  "RUNNING_OWNER": "was01"
+}
+```
+
+- 건마다 락 만료 시각을 연장합니다(`transfer.lock.expire-minutes`, 기본 10분). 서버가 비정상 종료되어 락이 남아도 만료 시각이 지나면 다음 실행이 선점합니다.
+- 락 만료 후 다른 실행이 선점해서 내 락을 잃으면(`RESULT=LOCK_LOST`) 중복 처리를 막기 위해 남은 건을 처리하지 않고 중단합니다. 건 하나의 처리 시간이 만료 시간(10분)보다 길 가능성이 있으면 값을 늘려주세요.
+- 실행이 끝나면(예외 포함) 락을 해제합니다. 해제 실패 시에도 만료 시각에 풀립니다.
+- 건 단위 중복 방어(`selectPriorState` 등)는 그대로 유지합니다. 락은 실행 단위, 이 방어는 건 단위입니다.
+
 ---
 
 ## 5-2. 후속처리 프로세스 `runFollowUpProcess()` (IF-05)
@@ -421,6 +445,7 @@ GEMS_RESTORE             4번 IF: EMS 재고 원복 요청 (STOCK_RESTORE_FCT �
 | `selectPriorState` | 처리유형별 중복·처리중·재처리 판단용 이전 이력 요약 (CONFIRMED_CNT 포함) |
 | `countStepFailures` | IF 단계 실패 횟수 (재시도 횟수 판단) |
 | `selectRetryTarget` | 재시도 대상(최근 실패한 ERP_TRANSFER / GEMS_REJECT 이력) 조회 |
+| `insertLockIfMissing` / `acquireLock` / `renewLock` / `releaseLock` / `selectLock` | 실행 락(`STOCK_AGENT_LOCK`) 생성, 선점, 연장, 해제, 조회 |
 | `selectFieldMapList` / `selectMessage` | 필드 매핑, 메시지 마스터 조회 |
 | `selectCodeMapByLocation` / `selectCodeMapBySiteid` | 코드 매핑 조회 (From 창고 코드 / To 사업장 코드 각각) |
 

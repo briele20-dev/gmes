@@ -149,6 +149,58 @@
             )
     </update>
 
+    <!-- =====================================================================
+        STOCK_AGENT_LOCK 실행 락 : 배치/챗봇/다중 서버 동시 실행 방지
+        - 선점: 소유자(RUN_TOKEN)가 없거나 만료(EXPIRE_DT < SYSDATE)된 경우에만 UPDATE 1건 성공.
+          두 세션이 동시에 UPDATE 하면 한쪽은 상대 커밋을 기다린 뒤 조건을 다시 확인하므로 한쪽만 성공한다.
+        ===================================================================== -->
+    <update id="insertLockIfMissing" parameterType="map">
+        MERGE INTO STOCK_AGENT_LOCK T
+        USING (SELECT #{LOCK_NM, jdbcType=VARCHAR} AS LOCK_NM FROM DUAL) S
+           ON (T.LOCK_NM = S.LOCK_NM)
+        WHEN NOT MATCHED THEN
+            INSERT (LOCK_NM) VALUES (S.LOCK_NM)
+    </update>
+
+    <update id="acquireLock" parameterType="map">
+        UPDATE STOCK_AGENT_LOCK
+           SET RUN_TOKEN    = #{RUN_TOKEN, jdbcType=VARCHAR}
+             , EXEC_TYPE_CD = #{EXEC_TYPE_CD, jdbcType=VARCHAR}
+             , OWNER_NM     = #{OWNER_NM, jdbcType=VARCHAR}
+             , START_DT     = SYSDATE
+             , EXPIRE_DT    = SYSDATE + (#{EXPIRE_MIN, jdbcType=NUMERIC} / 1440)
+         WHERE LOCK_NM = #{LOCK_NM, jdbcType=VARCHAR}
+           AND (RUN_TOKEN IS NULL OR EXPIRE_DT &lt; SYSDATE)
+    </update>
+
+    <update id="renewLock" parameterType="map">
+        UPDATE STOCK_AGENT_LOCK
+           SET EXPIRE_DT = SYSDATE + (#{EXPIRE_MIN, jdbcType=NUMERIC} / 1440)
+         WHERE LOCK_NM   = #{LOCK_NM, jdbcType=VARCHAR}
+           AND RUN_TOKEN = #{RUN_TOKEN, jdbcType=VARCHAR}
+    </update>
+
+    <update id="releaseLock" parameterType="map">
+        UPDATE STOCK_AGENT_LOCK
+           SET RUN_TOKEN    = NULL
+             , EXEC_TYPE_CD = NULL
+             , OWNER_NM     = NULL
+             , START_DT     = NULL
+             , EXPIRE_DT    = NULL
+         WHERE LOCK_NM   = #{LOCK_NM, jdbcType=VARCHAR}
+           AND RUN_TOKEN = #{RUN_TOKEN, jdbcType=VARCHAR}
+    </update>
+
+    <select id="selectLock" parameterType="map" resultType="map">
+        SELECT LOCK_NM
+             , EXEC_TYPE_CD
+             , OWNER_NM
+             , TO_CHAR(START_DT, 'YYYY-MM-DD HH24:MI:SS')  AS START_DT
+             , TO_CHAR(EXPIRE_DT, 'YYYY-MM-DD HH24:MI:SS') AS EXPIRE_DT
+          FROM STOCK_AGENT_LOCK
+         WHERE LOCK_NM = #{LOCK_NM, jdbcType=VARCHAR}
+    </select>
+
     <!-- 원이체 STOCK_NEW_FCT 행 : IF-04 To Bin 원복 요청 구성용 -->
     <select id="selectStockNewByOid" parameterType="map" resultType="map">
         SELECT PARTREQ_OID

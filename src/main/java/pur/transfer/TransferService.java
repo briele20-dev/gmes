@@ -56,6 +56,9 @@ public class TransferService {
     private TransferRepository repository;
 
     @Autowired
+    private TransferLockSupport lockSupport;
+
+    @Autowired
     private TransferStepSupport step;
 
     /* 필드 매핑 마스터로 채워지지 않을 때 쓰는 ERP 기본값 */
@@ -80,6 +83,19 @@ public class TransferService {
      * @param execType 실행유형 : EXEC_TYPE_BATCH (스케줄러) / EXEC_TYPE_MANUAL (챗봇 즉시 실행 요청)
      */
     public Map<String, Object> runTransferProcess(String execType) {
+        // 배치/챗봇/다중 서버 동시 실행 방지 : DB 락을 못 잡으면 기다리지 않고 ALREADY_RUNNING 반환
+        String token = lockSupport.tryAcquire(LOCK_TRANSFER, execType);
+        if (token == null) {
+            return lockSupport.alreadyRunning(LOCK_TRANSFER);
+        }
+        try {
+            return executeTransferProcess(execType, token);
+        } finally {
+            lockSupport.release(LOCK_TRANSFER, token);
+        }
+    }
+
+    private Map<String, Object> executeTransferProcess(String execType, String lockToken) {
         Map<String, Object> summary = new LinkedHashMap<String, Object>();
         for (String k : new String[] {"TOTAL", OUT_FULL, OUT_RESUME, OUT_REJECT,
                 OUT_DUPLICATE, OUT_HOLD, OUT_SKIP, OUT_ERROR, OUT_UNKNOWN, OUT_CONFIRMED}) {
@@ -100,6 +116,12 @@ public class TransferService {
 
         Set<String> seenOids = new HashSet<String>();
         for (Map<String, Object> item : list) {
+            // 건마다 락 만료 시각 연장. 락을 잃었으면(만료 후 다른 실행이 선점) 중복 방지를 위해 중단
+            if (!lockSupport.renew(LOCK_TRANSFER, lockToken)) {
+                LOG.error("[TRANSFER] 실행 락을 잃어 처리를 중단합니다. 처리 결과 {}", summary);
+                summary.put("RESULT", RESULT_LOCK_LOST);
+                return summary;
+            }
             String oid = str(item.get(PARTREQ_OID));
             try {
                 increase(summary, processItem(item, oid, seenOids, fieldMaps, execType));

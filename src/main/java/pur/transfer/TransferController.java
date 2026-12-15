@@ -34,7 +34,7 @@ public class TransferController {
     @RequestMapping(value = "/follow-up/run", method = RequestMethod.POST)
     @ResponseBody
     public Map<String, Object> runFollowUp() {
-        return followUpService.runFollowUpProcess();
+        return followUpService.runFollowUpProcess(TransferConst.EXEC_TYPE_MANUAL);
     }
 
     /** 5번 IF 후속처리 대상 조회만 (처리하지 않음). [TEMP] followup-source=DB 면 STOCK_FU_FCT_EMS 조회 */
