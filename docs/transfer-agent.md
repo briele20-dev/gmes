@@ -122,7 +122,8 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | 코드 | 의미 |
 |---|---|
 | INTAKE | 원본 FCT 적재 |
-| STOCK_MAPPING | 가용재고 확인 |
+| STOCK_MAPPING | 가용재고 계산 (총재고 - 라인재고) |
+| STOCK_CHECK | 가용재고 확인 (요청수량 대비, 부족하면 반려) |
 | ERP_MAPPING | ERP 변환 및 FCT 적재 |
 | ERP_TRANSFER | ERP 이체, 역이체 |
 | GEMS_APPROVAL | EMS To Bin 변경 및 이체승인 |
@@ -186,7 +187,8 @@ INTAKE          STOCK_NEW_FCT 적재 (MERGE) + STOCK_MAPPED_FCT 헤더 생성   
   ↓
 (기반려 확인)    TRANS_REJT_REASON 값 있음 → GEMS_REJECT
   ↓
-STOCK_MAPPING   가용재고 = 총재고 - 라인재고
+STOCK_MAPPING   가용재고 = 총재고 - 라인재고 (계산)
+STOCK_CHECK     요청수량 대비 가용재고 확인 (부족하면 반려)
                 요청수량 <= 0          → REJECTED → GEMS_REJECT (요청수량 오류)
                 가용재고 <= 0          → REJECTED → GEMS_REJECT (가용재고 없음)
                 가용재고 >= 요청수량   → 전량이체 (이체수량 = 요청수량)
@@ -204,7 +206,7 @@ GEMS_APPROVAL   2번 IF: EMS To Bin 변경(세 번째 자리 8) 및 이체승인
   - `STOCK_PROCESS_FCT`는 FK 때문에 부모 행이 있어야 하므로, 먼저 키 컬럼(PARTREQ_OID, PROCESS_TYPE_CD)만으로 `STOCK_NEW_FCT` 행을 만들고(이미 있으면 그대로) `STOCK_MAPPED_FCT` 헤더를 만든 뒤 이력을 기록합니다.
   - 값 길이·형식 오류처럼 원본 데이터 때문에 실패한 경우는 키만으로 적재할 수 있어 이력이 남습니다. DB 장애처럼 이것마저 실패하면 로그(`INTAKE 실패 이력 기록 불가`)에만 남습니다.
   - INTAKE ERROR는 중복·보류 판단에 쓰이지 않으므로, 다음 실행 때 같은 건을 신규로 다시 처리합니다. 이때 `STOCK_NEW_FCT` 행은 전체 값으로 갱신됩니다.
-- STOCK_MAPPING 단계의 RESULT_MSG에는 총재고, 라인재고, 가용재고, 요청수량, 이체수량, 이체유형이 남습니다.
+- STOCK_MAPPING, STOCK_CHECK 단계의 RESULT_MSG에는 총재고, 라인재고, 가용재고, 요청수량, 이체수량, 이체유형이 남습니다.
 - ERP_TRANSFER 실패 처리는 5.5의 반려 규칙을 따릅니다. ERP가 실패로 응답하면 반려하고, 연결 실패, 5xx, 타임아웃(UNKNOWN)이면 다음 배치 때 `ERP_TRANSFER`만 재시도합니다 (5.5의 재시도 규칙).
 - ERP_MAPPING 실패(코드 매핑 없음 등)는 이체 요청을 보낼 수 없으므로 반려합니다. 이력을 `REJECTED`로 바꾸고 `ERP_MAPPING` 문구를 `AGENT_REJT_REASON`에 저장한 뒤 EMS에 반려 요청(IF-03)을 보냅니다.
 - GEMS_APPROVAL이 실패하면 ERP 이체는 이미 끝난 상태이므로 반려하지 않고, 다음 배치 때 승인만 재시도합니다 (최대 2회, 5.5의 재시도 규칙).
