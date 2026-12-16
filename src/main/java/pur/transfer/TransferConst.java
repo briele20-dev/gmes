@@ -147,7 +147,7 @@ public final class TransferConst {
 
     /* ----- STEP_CD 처리단계 ----- */
     public static final String STEP_INTAKE                  = "INTAKE";                  // 원본 FCT 적재
-    public static final String STEP_STOCK_MAPPING           = "STOCK_MAPPING";           // 가용재고 확인
+    public static final String STEP_STOCK_CHECK           = "STOCK_CHECK";           // 가용재고 확인
     public static final String STEP_ERP_MAPPING             = "ERP_MAPPING";             // ERP 변환 및 FCT 적재
     public static final String STEP_ERP_TRANSFER            = "ERP_TRANSFER";            // ERP 이체, 역이체
     public static final String STEP_GEMS_APPROVAL           = "GEMS_APPROVAL";           // EMS To Bin 변경 및 이체승인
