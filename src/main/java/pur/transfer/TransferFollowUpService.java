@@ -54,6 +54,9 @@ public class TransferFollowUpService {
     private TransferRepository repository;
 
     @Autowired
+    private TransferLockSupport lockSupport;
+
+    @Autowired
     private TransferStepSupport step;
 
     /* [TEMP] 후속처리 대상 조회 경로 : IF(기본, 5번 IF 호출) / DB(STOCK_FU_FCT_EMS 조회) */
@@ -78,7 +81,20 @@ public class TransferFollowUpService {
     /* =====================================================================
      * 메인 프로세스
      * ===================================================================== */
-    public Map<String, Object> runFollowUpProcess() {
+    public Map<String, Object> runFollowUpProcess(String execType) {
+        // 배치/챗봇/다중 서버 동시 실행 방지 : DB 락을 못 잡으면 기다리지 않고 ALREADY_RUNNING 반환
+        String token = lockSupport.tryAcquire(LOCK_FOLLOWUP, execType);
+        if (token == null) {
+            return lockSupport.alreadyRunning(LOCK_FOLLOWUP);
+        }
+        try {
+            return executeFollowUpProcess(token);
+        } finally {
+            lockSupport.release(LOCK_FOLLOWUP, token);
+        }
+    }
+
+    private Map<String, Object> executeFollowUpProcess(String lockToken) {
         Map<String, Object> summary = new LinkedHashMap<String, Object>();
         for (String k : new String[] {"TOTAL", OUT_RESTORED, OUT_RESUME, OUT_REJECT,
                 OUT_DUPLICATE, OUT_HOLD, OUT_SKIP, OUT_ERROR, OUT_UNKNOWN, OUT_CONFIRMED}) {
@@ -96,6 +112,12 @@ public class TransferFollowUpService {
 
         Set<String> seenKeys = new HashSet<String>();
         for (Map<String, Object> item : list) {
+            // 건마다 락 만료 시각 연장. 락을 잃었으면 중복 방지를 위해 중단
+            if (!lockSupport.renew(LOCK_FOLLOWUP, lockToken)) {
+                LOG.error("[FOLLOW-UP] 실행 락을 잃어 처리를 중단합니다. 처리 결과 {}", summary);
+                summary.put("RESULT", RESULT_LOCK_LOST);
+                return summary;
+            }
             String oid = str(item.get(PARTREQ_OID));
             try {
                 increase(summary, processItem(item, oid, seenKeys));

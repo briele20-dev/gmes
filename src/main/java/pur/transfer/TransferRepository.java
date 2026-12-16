@@ -25,6 +25,35 @@ public class TransferRepository {
     @Autowired
     private SqlSession sqlSession;
 
+    /* ---------------- 결과 Map 키 대문자 통일 ---------------- */
+
+    /**
+     * 조회 결과 Map 의 키를 대문자로 통일한다.
+     * 프로젝트 MyBatis 설정에 따라 컬럼 키가 소문자(partreq_oid)로 올 수 있는데,
+     * Agent 코드는 TransferConst 의 대문자 키(PARTREQ_OID)로 값을 읽기 때문이다.
+     */
+    private static Map<String, Object> upperKeys(Map<String, Object> row) {
+        if (row == null) {
+            return null;
+        }
+        Map<String, Object> res = new HashMap<String, Object>();
+        for (Map.Entry<String, Object> e : row.entrySet()) {
+            res.put(e.getKey() == null ? null : e.getKey().toUpperCase(), e.getValue());
+        }
+        return res;
+    }
+
+    private static List<Map<String, Object>> upperKeyList(List<Map<String, Object>> rows) {
+        if (rows == null) {
+            return null;
+        }
+        List<Map<String, Object>> res = new java.util.ArrayList<Map<String, Object>>(rows.size());
+        for (Map<String, Object> row : rows) {
+            res.add(upperKeys(row));
+        }
+        return res;
+    }
+
     /* ---------------- 공통 ---------------- */
 
     /** 처리 ID 채번 */
@@ -37,6 +66,37 @@ public class TransferRepository {
     /** 재고이체 원복 팩트(STOCK_RESTORE_FCT) 저장. FOLLOWUP_ID 당 1건 (다시 저장하면 갱신) */
     public int mergeRestore(Map<String, Object> restoreRow) {
         return sqlSession.update(NS + "mergeStockRestore", restoreRow);
+    }
+
+    /* ---------------- 실행 락 (STOCK_AGENT_LOCK) ---------------- */
+
+    /** 락 행이 없으면 생성 (소유자 없는 상태). 동시에 생성하면 한쪽은 유니크 오류가 날 수 있다. */
+    public int insertLockIfMissing(String lockNm) {
+        Map<String, Object> param = new HashMap<String, Object>();
+        param.put("LOCK_NM", lockNm);
+        return sqlSession.update(NS + "insertLockIfMissing", param);
+    }
+
+    /** 락 선점 시도. 소유자가 없거나 만료된 경우에만 1건 갱신된다 (Oracle 행 잠금으로 원자적). */
+    public int acquireLock(Map<String, Object> param) {
+        return sqlSession.update(NS + "acquireLock", param);
+    }
+
+    /** 락 만료 시각 연장 (내 토큰일 때만). 0건이면 락을 잃은 것 */
+    public int renewLock(Map<String, Object> param) {
+        return sqlSession.update(NS + "renewLock", param);
+    }
+
+    /** 락 해제 (내 토큰일 때만) */
+    public int releaseLock(Map<String, Object> param) {
+        return sqlSession.update(NS + "releaseLock", param);
+    }
+
+    /** 현재 락 상태 (안내 메시지용) */
+    public Map<String, Object> selectLock(String lockNm) {
+        Map<String, Object> param = new HashMap<String, Object>();
+        param.put("LOCK_NM", lockNm);
+        return upperKeys(sqlSession.<Map<String, Object>>selectOne(NS + "selectLock", param));
     }
 
     /** 신규 팩트 적재 (기존 건이면 최신 EMS 값으로 갱신) */
@@ -59,7 +119,7 @@ public class TransferRepository {
     public Map<String, Object> selectNewByOid(String partreqOid) {
         Map<String, Object> param = new HashMap<String, Object>();
         param.put(TransferConst.PARTREQ_OID, partreqOid);
-        return sqlSession.selectOne(NS + "selectStockNewByOid", param);
+        return upperKeys(sqlSession.<Map<String, Object>>selectOne(NS + "selectStockNewByOid", param));
     }
 
     /* ---------------- STOCK_FU_FCT ---------------- */
@@ -97,7 +157,7 @@ public class TransferRepository {
     public Map<String, Object> selectMappedByProcessId(String processId) {
         Map<String, Object> param = new HashMap<String, Object>();
         param.put(TransferConst.PROCESS_ID, processId);
-        return sqlSession.selectOne(NS + "selectStockMappedByProcessId", param);
+        return upperKeys(sqlSession.<Map<String, Object>>selectOne(NS + "selectStockMappedByProcessId", param));
     }
 
     /* ---------------- STOCK_PROCESS_FCT ---------------- */
@@ -128,7 +188,7 @@ public class TransferRepository {
         Map<String, Object> param = new HashMap<String, Object>();
         param.put(TransferConst.PARTREQ_OID, partreqOid);
         param.put(TransferConst.PROCESS_TYPE_CD, processTypeCd);
-        Map<String, Object> res = sqlSession.selectOne(NS + "selectPriorState", param);
+        Map<String, Object> res = upperKeys(sqlSession.<Map<String, Object>>selectOne(NS + "selectPriorState", param));
         return res == null ? new HashMap<String, Object>() : res;
     }
 
@@ -154,7 +214,7 @@ public class TransferRepository {
         Map<String, Object> param = new HashMap<String, Object>();
         param.put(TransferConst.PARTREQ_OID, partreqOid);
         param.put(TransferConst.PROCESS_TYPE_CD, processTypeCd);
-        return sqlSession.selectOne(NS + "selectRetryTarget", param);
+        return upperKeys(sqlSession.<Map<String, Object>>selectOne(NS + "selectRetryTarget", param));
     }
 
     /**
@@ -164,7 +224,7 @@ public class TransferRepository {
     public Map<String, Object> selectOriginalTransfer(String partreqOid) {
         Map<String, Object> param = new HashMap<String, Object>();
         param.put(TransferConst.PARTREQ_OID, partreqOid);
-        return sqlSession.selectOne(NS + "selectOriginalTransfer", param);
+        return upperKeys(sqlSession.<Map<String, Object>>selectOne(NS + "selectOriginalTransfer", param));
     }
 
     /* ---------------- [TEMP] 1번 IF 연동 전 테스트용 ---------------- */
@@ -175,7 +235,7 @@ public class TransferRepository {
      * EMS 연동 완료 후 삭제.
      */
     public List<Map<String, Object>> selectTestEmsRequestList() {
-        return sqlSession.selectList(NS + "selectTestEmsRequestList");
+        return upperKeyList(sqlSession.selectList(NS + "selectTestEmsRequestList"));
     }
 
     /**
@@ -184,14 +244,14 @@ public class TransferRepository {
      * EMS 연동 완료 후 삭제.
      */
     public List<Map<String, Object>> selectTestFollowUpList() {
-        return sqlSession.selectList(NS + "selectTestFollowUpList");
+        return upperKeyList(sqlSession.selectList(NS + "selectTestFollowUpList"));
     }
 
     /* ---------------- 매핑 마스터 ---------------- */
 
     /** STOCK_FIELD_MAP_MST 전체 */
     public List<Map<String, Object>> selectFieldMapList() {
-        return sqlSession.selectList(NS + "selectFieldMapList");
+        return upperKeyList(sqlSession.selectList(NS + "selectFieldMapList"));
     }
 
     /**
@@ -201,21 +261,21 @@ public class TransferRepository {
     public List<Map<String, Object>> selectCodeMapByLocation(String gemsLocation) {
         Map<String, Object> param = new HashMap<String, Object>();
         param.put(TransferConst.GEMS_LOCATION, gemsLocation);
-        return sqlSession.selectList(NS + "selectCodeMapByLocation", param);
+        return upperKeyList(sqlSession.selectList(NS + "selectCodeMapByLocation", param));
     }
 
     /** STOCK_CODE_MAP_MST : EMS From 창고 코드(GEMS_LOCATION) 와 매핑되는 To 사업장 코드(GEMS_TO_SITEID) (STOCK_RESTORE_FCT.TO_SITEID) */
     public List<Map<String, Object>> selectToSiteidByLocation(String gemsLocation) {
         Map<String, Object> param = new HashMap<String, Object>();
         param.put(TransferConst.GEMS_LOCATION, gemsLocation);
-        return sqlSession.selectList(NS + "selectToSiteidByLocation", param);
+        return upperKeyList(sqlSession.selectList(NS + "selectToSiteidByLocation", param));
     }
 
     /** STOCK_CODE_MAP_MST : EMS To 사업장 코드(GEMS_TO_SITEID) -> ERP 창고/사업장 (ERP_PLANT, ERP_SL) */
     public List<Map<String, Object>> selectCodeMapBySiteid(String gemsToSiteid) {
         Map<String, Object> param = new HashMap<String, Object>();
         param.put(TransferConst.GEMS_TO_SITEID, gemsToSiteid);
-        return sqlSession.selectList(NS + "selectCodeMapBySiteid", param);
+        return upperKeyList(sqlSession.selectList(NS + "selectCodeMapBySiteid", param));
     }
 
     /** STOCK_MSG_MAP_MST 메시지 문구 */

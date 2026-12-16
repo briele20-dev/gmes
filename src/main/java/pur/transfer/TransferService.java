@@ -32,7 +32,7 @@ import static pur.transfer.TransferUtils.*;
  *      - 그 외 (이력 없음, ERP 전 단계 오류) : 신규 처리
  *   INTAKE         STOCK_NEW_FCT 적재 + STOCK_MAPPED_FCT 헤더 생성 (FK 부모 행)
  *   (기반려)       TRANS_REJT_REASON 존재 -> GEMS_REJECT
- *   STOCK_MAPPING  가용재고 = 총재고 - 라인재고
+ *   STOCK_CHECK  가용재고 = 총재고 - 라인재고
  *                  가용 >= 요청 : 전량이체, 가용 < 요청 : GEMS_REJECT (부분이체 없음)
  *   ERP_MAPPING    필드/코드 매핑 -> STOCK_MAPPED_FCT 의 PI_* 컬럼 갱신
  *   ERP_TRANSFER   [IF-7] ERP 이체정보 전달
@@ -54,6 +54,9 @@ public class TransferService {
 
     @Autowired
     private TransferRepository repository;
+
+    @Autowired
+    private TransferLockSupport lockSupport;
 
     @Autowired
     private TransferStepSupport step;
@@ -80,6 +83,19 @@ public class TransferService {
      * @param execType 실행유형 : EXEC_TYPE_BATCH (스케줄러) / EXEC_TYPE_MANUAL (챗봇 즉시 실행 요청)
      */
     public Map<String, Object> runTransferProcess(String execType) {
+        // 배치/챗봇/다중 서버 동시 실행 방지 : DB 락을 못 잡으면 기다리지 않고 ALREADY_RUNNING 반환
+        String token = lockSupport.tryAcquire(LOCK_TRANSFER, execType);
+        if (token == null) {
+            return lockSupport.alreadyRunning(LOCK_TRANSFER);
+        }
+        try {
+            return executeTransferProcess(execType, token);
+        } finally {
+            lockSupport.release(LOCK_TRANSFER, token);
+        }
+    }
+
+    private Map<String, Object> executeTransferProcess(String execType, String lockToken) {
         Map<String, Object> summary = new LinkedHashMap<String, Object>();
         for (String k : new String[] {"TOTAL", OUT_FULL, OUT_RESUME, OUT_REJECT,
                 OUT_DUPLICATE, OUT_HOLD, OUT_SKIP, OUT_ERROR, OUT_UNKNOWN, OUT_CONFIRMED}) {
@@ -100,6 +116,12 @@ public class TransferService {
 
         Set<String> seenOids = new HashSet<String>();
         for (Map<String, Object> item : list) {
+            // 건마다 락 만료 시각 연장. 락을 잃었으면(만료 후 다른 실행이 선점) 중복 방지를 위해 중단
+            if (!lockSupport.renew(LOCK_TRANSFER, lockToken)) {
+                LOG.error("[TRANSFER] 실행 락을 잃어 처리를 중단합니다. 처리 결과 {}", summary);
+                summary.put("RESULT", RESULT_LOCK_LOST);
+                return summary;
+            }
             String oid = str(item.get(PARTREQ_OID));
             try {
                 increase(summary, processItem(item, oid, seenOids, fieldMaps, execType));
@@ -187,7 +209,7 @@ public class TransferService {
         return processNew(item, oid, fieldMaps, execType);
     }
 
-    /** 신규이체 처리 : INTAKE -> STOCK_MAPPING -> ERP_MAPPING -> ERP_TRANSFER -> GEMS_APPROVAL */
+    /** 신규이체 처리 : INTAKE -> STOCK_CHECK -> ERP_MAPPING -> ERP_TRANSFER -> GEMS_APPROVAL */
     private String processNew(Map<String, Object> item, final String oid, List<Map<String, Object>> fieldMaps,
                               String execType) {
         Map<String, Object> ctx = newContext(oid, repository.nextProcessId());
@@ -217,8 +239,8 @@ public class TransferService {
         }
         step.updateLog(ctx, logId, STATUS_SUCCESS, null, null, null);
 
-        /* ---------- STOCK_MAPPING : 가용재고 확인 ---------- */
-        logId = step.insertLog(ctx, STEP_STOCK_MAPPING, STATUS_IN_PROGRESS, null, null, null);
+        /* ---------- STOCK_CHECK : 가용재고 확인 ---------- */
+        logId = step.insertLog(ctx, STEP_STOCK_CHECK, STATUS_IN_PROGRESS, null, null, null);
 
         BigDecimal totalStock = toDecimal(newRow.get(CURBAL));
         BigDecimal lineStock  = toDecimal(newRow.get(LINE_INV));
@@ -270,7 +292,7 @@ public class TransferService {
         return approve(ctx, newRow, reqQty, OUT_FULL);
     }
 
-    /** STOCK_MAPPING 단계 반려 : 이력을 REJECTED 로 갱신하고 EMS 반려 요청 */
+    /** STOCK_CHECK 단계 반려 : 이력을 REJECTED 로 갱신하고 EMS 반려 요청 */
     private String rejectAtStep(Map<String, Object> ctx, Long logId, String stockMsg,
                                 String msgCd, String defaultMsg) {
         String reason = step.message(msgCd, defaultMsg);

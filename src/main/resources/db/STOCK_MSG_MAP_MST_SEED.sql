@@ -3,7 +3,7 @@
 --   다시 실행해도 같은 (MSG_TYPE_CD, MSG_CD) 는 문구만 갱신한다.
 --
 --   MSG_TYPE_CD = 'REJECT'   : AGENT_REJT_REASON 에 저장하는 반려사유 (MSG_CD = 반려가 발생한 단계)
---       STOCK_CHECK             가용재고 부족 반려 (STOCK_MAPPING 단계)
+--       STOCK_CHECK             가용재고 부족 반려 (STOCK_CHECK 단계)
 --       ERP_MAPPING             ERP 코드 매핑 정보 없음 (신규이체 ERP 변환 오류 -> 반려)
 --       ORIGINAL_TRANSFER_CHECK 후속처리 원이체 미확인
 --   MSG_TYPE_CD = 'ERROR'    : 기술 오류 상태 안내 문구 (MSG_CD = STATUS_CD)

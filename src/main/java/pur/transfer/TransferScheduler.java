@@ -58,7 +58,7 @@ public class TransferScheduler {
             return;
         }
         try {
-            followUpService.runFollowUpProcess();
+            followUpService.runFollowUpProcess(TransferConst.EXEC_TYPE_BATCH);
         } catch (Exception e) {
             // 5번 IF 조회 실패 등 : 다음 주기에 다시 실행
             LOG.error("[FOLLOW-UP] 스케줄 실행 실패", e);

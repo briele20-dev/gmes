@@ -134,6 +134,12 @@ public final class TransferConst {
     public static final String EXEC_TYPE_BATCH     = "BATCH";               // 배치(스케줄) 실행
     public static final String EXEC_TYPE_MANUAL    = "MANUAL";              // 즉시 실행 (챗봇 등 수동 요청)
 
+    /* ---- 실행 락 (STOCK_AGENT_LOCK) : 배치/챗봇/다중 서버 동시 실행 방지 ---- */
+    public static final String LOCK_TRANSFER       = "TRANSFER_NEW";        // 신규이체 프로세스 락 이름
+    public static final String LOCK_FOLLOWUP       = "TRANSFER_FOLLOWUP";   // 후속처리 프로세스 락 이름
+    public static final String RESULT_ALREADY_RUNNING = "ALREADY_RUNNING";  // 다른 실행이 진행 중이라 건너뜀
+    public static final String RESULT_LOCK_LOST    = "LOCK_LOST";           // 실행 중 락을 잃어 중단
+
     /* ----- PROCESS_TYPE_CD 처리유형 ----- */
     public static final String PROCESS_TYPE_NEW_TRANSFER  = "NEW_TRANSFER";  // 신규이체
     public static final String PROCESS_TYPE_RETURN        = "RETURN";        // 반품
@@ -141,7 +147,7 @@ public final class TransferConst {
 
     /* ----- STEP_CD 처리단계 ----- */
     public static final String STEP_INTAKE                  = "INTAKE";                  // 원본 FCT 적재
-    public static final String STEP_STOCK_MAPPING           = "STOCK_MAPPING";           // 가용재고 확인
+    public static final String STEP_STOCK_CHECK           = "STOCK_CHECK";           // 가용재고 확인
     public static final String STEP_ERP_MAPPING             = "ERP_MAPPING";             // ERP 변환 및 FCT 적재
     public static final String STEP_ERP_TRANSFER            = "ERP_TRANSFER";            // ERP 이체, 역이체
     public static final String STEP_GEMS_APPROVAL           = "GEMS_APPROVAL";           // EMS To Bin 변경 및 이체승인
@@ -184,6 +190,11 @@ public final class TransferConst {
 
     /* ----- STOCK_MSG_MAP_MST 반려 메시지 (마스터에 없으면 기본 문구 사용) ----- */
     public static final String MSG_TYPE_REJECT    = "REJECT";
+    public static final String MSG_TYPE_ERROR     = "ERROR";   // 기술 오류 안내 문구 (MSG_CD = ERROR / ERROR_CONFIRMED)
+    public static final String MSG_CD_ERROR            = "ERROR";            // ERROR, UNKNOWN 이력의 AGENT_REJT_REASON 문구
+    public static final String MSG_CD_ERROR_CONFIRMED  = "ERROR_CONFIRMED";  // 재시도 초과 최종 오류 확정 이력의 문구
+    public static final String DEFAULT_MSG_ERROR           = "기술 오류로 처리가 실패하였습니다. 다음 배치에서 자동 재시도할 예정입니다.";
+    public static final String DEFAULT_MSG_ERROR_CONFIRMED = "기술 오류로 2회 재시도 하였으나 최종 실패하였습니다. 관리자에게 문의해 주세요.";
     public static final String MSG_CD_ERP_MAPPING = "ERP_MAPPING";                // ERP 코드 매핑 정보 없음 반려
     public static final String MSG_CD_STOCK_CHECK = "STOCK_CHECK";                // 가용재고 부족 반려
     public static final String MSG_CD_ORIGINAL_TRANSFER_CHECK = "ORIGINAL_TRANSFER_CHECK";   // 원이체 미확인 (후속처리)
