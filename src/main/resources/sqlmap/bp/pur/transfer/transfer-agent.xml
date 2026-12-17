@@ -201,6 +201,17 @@
          WHERE LOCK_NM = #{p.LOCK_NM, jdbcType=VARCHAR}
     </select>
 
+    <!-- IF-1 수신 후 기접수 검증 : 같은 groupKey(REQNUM, WONO, ITEMNUM, TO_SITEID) 이면서 PARTREQ_OID 가 다른 행 건수 -->
+    <select id="countReceivedByGroupKey" parameterType="map" resultType="int">
+        SELECT COUNT(*)
+          FROM STOCK_NEW_FCT
+         WHERE REQNUM      = #{p.REQNUM, jdbcType=VARCHAR}
+           AND WONO        = #{p.WONO, jdbcType=VARCHAR}
+           AND ITEMNUM     = #{p.ITEMNUM, jdbcType=VARCHAR}
+           AND TO_SITEID   = #{p.TO_SITEID, jdbcType=VARCHAR}
+           AND PARTREQ_OID &lt;> #{p.PARTREQ_OID, jdbcType=VARCHAR}
+    </select>
+
     <!-- 원이체 STOCK_NEW_FCT 행 : IF-04 To Bin 원복 요청 구성용 -->
     <select id="selectStockNewByOid" parameterType="map" resultType="map">
         SELECT PARTREQ_OID

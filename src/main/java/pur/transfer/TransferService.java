@@ -1,6 +1,7 @@
 package pur.transfer;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -97,7 +98,7 @@ public class TransferService {
 
     private Map<String, Object> executeTransferProcess(String execType, String lockToken) {
         Map<String, Object> summary = new LinkedHashMap<String, Object>();
-        for (String k : new String[] {"TOTAL", OUT_FULL, OUT_RESUME, OUT_REJECT,
+        for (String k : new String[] {"TOTAL", EXCLUDED_IN_LIST, EXCLUDED_RECEIVED, OUT_FULL, OUT_RESUME, OUT_REJECT,
                 OUT_DUPLICATE, OUT_HOLD, OUT_SKIP, OUT_ERROR, OUT_UNKNOWN, OUT_CONFIRMED}) {
             summary.put(k, 0);
         }
@@ -110,6 +111,9 @@ public class TransferService {
             return summary;
         }
         summary.put("TOTAL", list.size());
+
+        // 중복 검증 : 수신 목록 내 중복, Agent 기접수 건은 처리 대상에서 제외 (신규 미처리 건만 처리)
+        list = filterNewRequests(list, summary);
 
         // 필드 매핑 마스터는 실행당 1회만 조회
         List<Map<String, Object>> fieldMaps = repository.selectFieldMapList();
@@ -134,6 +138,73 @@ public class TransferService {
         summary.put("RESULT", "DONE");
         LOG.info("[TRANSFER] 처리 결과 {}", summary);
         return summary;
+    }
+
+    /* =====================================================================
+     * IF-1 수신 후 중복 검증 (groupKey = REQNUM + WONO + ITEMNUM + TO_SITEID)
+     * ===================================================================== */
+    /**
+     * 수신 목록에서 신규 미처리 건만 남긴다. 제외 건은 EMS 반려, 상태 이력 없이 로그만 남긴다.
+     * 1) 수신 데이터 내 중복 : 같은 groupKey 가 PARTREQ_OID 를 달리해 다시 나오면, 목록 순서상 먼저 나온 건만 남긴다.
+     * 2) Agent 기접수 : STOCK_NEW_FCT 에 같은 groupKey 이면서 PARTREQ_OID 가 다른 행이 있으면 제외한다.
+     *    (같은 PARTREQ_OID 는 재시도/승인 재시도/중복 청구 반려 판단이 processItem 에서 따로 처리하므로 제외하지 않는다)
+     * groupKey 4개 중 하나라도 비어 있으면 중복 판단을 할 수 없어 두 검증 모두 건너뛴다 (PARTREQ_OID 기준 기존 로직).
+     */
+    private List<Map<String, Object>> filterNewRequests(List<Map<String, Object>> list, Map<String, Object> summary) {
+        List<Map<String, Object>> kept = new ArrayList<Map<String, Object>>(list.size());
+        Map<String, String> firstOidByKey = new HashMap<String, String>();   // groupKey -> 먼저 나온 PARTREQ_OID
+        int inList = 0;
+        int received = 0;
+        for (Map<String, Object> item : list) {
+            String oid = str(item.get(PARTREQ_OID));
+            String key = groupKeyOf(item);
+            if (key == null || isBlank(oid)) {
+                if (key == null) {
+                    LOG.warn("[TRANSFER] groupKey 값 누락 -> 중복 검증 건너뜀 PARTREQ_OID={}", oid);
+                }
+                kept.add(item);
+                continue;
+            }
+            // 1) 수신 데이터 내 중복
+            String firstOid = firstOidByKey.get(key);
+            if (firstOid != null && !firstOid.equals(oid)) {
+                LOG.info("[TRANSFER] 수신 목록 내 중복 -> 제외 PARTREQ_OID={}, 먼저 나온 PARTREQ_OID={}, groupKey={}",
+                        oid, firstOid, key);
+                inList++;
+                continue;
+            }
+            // 2) Agent 기접수 (같은 groupKey, 다른 PARTREQ_OID)
+            if (firstOid == null) {
+                int cnt = repository.countReceivedByGroupKey(str(item.get(REQNUM)), str(item.get(WONO)),
+                        str(item.get(ITEMNUM)), str(item.get(TO_SITEID)), oid);
+                if (cnt > 0) {
+                    LOG.info("[TRANSFER] 이미 접수된 이체요청 -> 제외 PARTREQ_OID={}, groupKey={}", oid, key);
+                    received++;
+                    continue;
+                }
+                firstOidByKey.put(key, oid);
+            }
+            kept.add(item);
+        }
+        summary.put(EXCLUDED_IN_LIST, inList);
+        summary.put(EXCLUDED_RECEIVED, received);
+        return kept;
+    }
+
+    /** 중복 판단 키 : REQNUM|WONO|ITEMNUM|TO_SITEID. 하나라도 비어 있으면 null */
+    static String groupKeyOf(Map<String, Object> item) {
+        StringBuilder sb = new StringBuilder();
+        for (String f : new String[] {REQNUM, WONO, ITEMNUM, TO_SITEID}) {
+            String v = str(item.get(f));
+            if (isBlank(v)) {
+                return null;
+            }
+            if (sb.length() > 0) {
+                sb.append('|');
+            }
+            sb.append(v.trim());
+        }
+        return sb.toString();
     }
 
     /**

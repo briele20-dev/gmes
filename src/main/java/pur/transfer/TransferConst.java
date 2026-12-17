@@ -171,6 +171,8 @@ public final class TransferConst {
     public static final String OUT_DUPLICATE = "DUPLICATE";
     public static final String OUT_HOLD      = "HOLD";      // ERP 결과 미확인 이력 -> 보류
     public static final String OUT_SKIP      = "SKIP";      // 처리 대상 아님
+    public static final String EXCLUDED_IN_LIST   = "EXCLUDED_IN_LIST";   // IF-1 수신 목록 내 중복으로 제외한 건수
+    public static final String EXCLUDED_RECEIVED  = "EXCLUDED_RECEIVED";  // 이미 접수(STOCK_NEW_FCT)된 건으로 제외한 건수
     public static final String OUT_ERROR     = "ERROR";
     public static final String OUT_UNKNOWN   = "UNKNOWN";
     public static final String OUT_CONFIRMED = "ERROR_CONFIRMED"; // 재시도 초과로 최종 오류 확정

@@ -35,7 +35,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 
 | 번호 | IF | 방향 | 호출 시점 | 메서드 | 보내는 값 |
 |---|---|---|---|---|---|
-| 1 | 재고 이체 청구목록 조회 | Agent → EMS | 수동 실행 | `getTransferRequestList()` | 없음 |
+| 1 | 재고 이체 청구목록 조회 | Agent → EMS | 수동 실행 (수신 후 중복 검증, 5.2-1) | `getTransferRequestList()` | 없음 |
 | 2 | To Bin 변경 및 이체승인 | Agent → EMS | ERP 재고 이체 성공 후 | `approveTransfer()` | Bin 요청 필드 (아래) |
 | 3 | 이체 반려 요청 | Agent → EMS | 반려 발생 시 | `rejectTransfer()` | PARTREQ_OID, TRANS_REJT_REASON(반려사유) |
 | 4 | EMS 재고 원복 요청 | Agent → EMS | 반품, 택배 0수량 건의 ERP 재고 역이체 성공 후, `STOCK_RESTORE_FCT` 적재 후 | `restoreToBin()` | Bin 요청 필드 (아래) |
@@ -149,13 +149,16 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 
 1. 1번 IF로 청구목록을 조회합니다.
 2. 응답이 없으면 `NO_DATA`를 반환하고 종료합니다.
-3. 필드 매핑 마스터(`STOCK_FIELD_MAP_MST`)는 실행할 때 한 번만 조회합니다.
-4. 목록을 한 건씩 처리합니다. 한 건에서 오류가 나도 다음 건은 계속 처리합니다.
-5. 처리 건수 요약을 반환합니다.
+3. 중복 검증(5.2-1)으로 수신 목록 내 중복 건과 이미 접수된 건을 처리 대상에서 제외합니다.
+4. 필드 매핑 마스터(`STOCK_FIELD_MAP_MST`)는 실행할 때 한 번만 조회합니다.
+5. 목록을 한 건씩 처리합니다. 한 건에서 오류가 나도 다음 건은 계속 처리합니다.
+6. 처리 건수 요약을 반환합니다.
 
 | 요약 키 | 의미 |
 |---|---|
 | TOTAL | 수신 건수 |
+| EXCLUDED_IN_LIST | 수신 목록 내 중복으로 제외 (5.2-1) |
+| EXCLUDED_RECEIVED | 이미 접수된 건으로 제외 (5.2-1) |
 | FULL | 전량이체 완료 |
 | RESUME | EMS 승인 재시도 성공 |
 | REJECT | 반려 완료 |
@@ -164,6 +167,18 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | SKIP | 같은 응답 안의 중복이라 건너뜀 |
 | ERROR / UNKNOWN | 기술오류 / 결과 미확인 (다음 배치에서 재시도) |
 | ERROR_CONFIRMED | 재시도 초과로 최종 오류 확정 |
+
+### 5.2-1 IF-1 수신 후 중복 검증 (`filterNewRequests`)
+
+목록을 받은 직후 아래 두 가지를 공통으로 검증해서 신규 미처리 건만 이체 프로세스로 넘깁니다. 청구목록 조회가 한 곳(`getTransferRequestList()`)이라 IF 호출과 `transfer.test.request-list-source=DB` 테스트 경로 모두 같이 적용됩니다.
+
+- 중복 판단 키(groupKey): `REQNUM` + `WONO` + `ITEMNUM` + `TO_SITEID` 4개 필드(앞뒤 공백 제거).
+- **수신 데이터 내 중복**: 같은 groupKey가 다른 `PARTREQ_OID`로 다시 나오면, 목록 순서상 먼저 나온 건만 남기고 나머지를 제외합니다 (`EXCLUDED_IN_LIST`).
+- **Agent 기접수**: `STOCK_NEW_FCT`에 같은 groupKey이면서 `PARTREQ_OID`가 다른 행이 있으면 제외합니다 (`EXCLUDED_RECEIVED`, `countReceivedByGroupKey`). 조회용 인덱스는 `IX_STOCK_NEW_FCT_01`입니다.
+- 같은 `PARTREQ_OID`는 제외하지 않습니다. 재시도, 승인 재시도, 중복 청구 반려는 아래 5.2의 판단이 그대로 처리합니다.
+- groupKey 4개 중 하나라도 비어 있으면 중복 판단을 할 수 없어 두 검증을 건너뛰고(WARN 로그) 기존 `PARTREQ_OID` 기준 판단으로 넘깁니다.
+- 제외된 건은 EMS 반려, `STOCK_PROCESS_FCT` 이력 저장 없이 로그만 남깁니다. EMS 목록에 계속 남아 있으면 매 배치마다 다시 수신되고 다시 제외됩니다.
+- 먼저 접수된 건이 나중에 반려되거나 오류 확정이 되어도, 같은 groupKey의 다른 `PARTREQ_OID`는 `STOCK_NEW_FCT`에 있는 한 계속 기접수로 보고 제외합니다.
 
 ### 5.2 중복·재처리 판단
 
@@ -439,6 +454,7 @@ GEMS_RESTORE             4번 IF: EMS 재고 원복 요청 (STOCK_RESTORE_FCT �
 | `mergeStockNew` | 신규 팩트 적재. 이미 있으면 최신 EMS 값으로 갱신 |
 | `mergeStockNewKeyOnly` | 키 컬럼만으로 STOCK_NEW_FCT 부모 행 생성 (INTAKE 실패, 원이체 없는 후속처리 건) |
 | `selectStockNewByOid` | 원이체 STOCK_NEW_FCT 행 조회 (4번 IF 요청 구성) |
+| `countReceivedByGroupKey` | IF-1 수신 후 기접수 검증 (같은 groupKey, 다른 PARTREQ_OID 건수) |
 | `selectNextFollowupId` / `insertStockFu` | FOLLOWUP_ID 채번 / 5번 IF 후속처리 대상 적재 |
 | `mergeStockFuKeyOnly` | 후속처리 INTAKE 실패 시 키 컬럼만으로 STOCK_FU_FCT 행 생성 |
 | `selectOriginalTransfer` | 후속처리 원이체(ERP 이체 성공한 마지막 신규이체)의 변환 데이터 조회 |
