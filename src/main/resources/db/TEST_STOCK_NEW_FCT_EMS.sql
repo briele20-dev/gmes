@@ -57,7 +57,7 @@ SELECT 'WH01', 'SL01', '1000', '1100', 'TEST', SYSDATE FROM DUAL
 --    TEST-001 전량이체   : 가용 = 100 - 20 = 80 >= 요청 50
 --    TEST-002 반려(부족) : 가용 = 30 - 10  = 20 <  요청 50 (부분이체 없음)
 --    TEST-003 반려(재고) : 가용 = 10 - 10  = 0
---    TEST-004 반려(기반려): TRANS_REJT_REASON 존재
+--    TEST-004 처리 대상 제외 SKIP (기반려): TRANS_REJT_REASON 존재
 --    TEST-005 반려(수량) : 요청수량 0
 --    TEST-001 (2번째 행) : 같은 응답 안의 중복 -> SKIP
 --    TEST-006 : TEST-001 과 groupKey(REQNUM, WONO, ITEMNUM, TO_SITEID)가 같고 PARTREQ_OID 만 다름

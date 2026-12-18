@@ -32,7 +32,8 @@ import static pur.transfer.TransferUtils.*;
  *      - ERP 이체 / EMS 반려가 ERROR, UNKNOWN : 같은 PROCESS_ID 로 그 단계만 재시도 (최대 2회)
  *      - 그 외 (이력 없음, ERP 전 단계 오류) : 신규 처리
  *   INTAKE         STOCK_NEW_FCT 적재 + STOCK_MAPPED_FCT 헤더 생성 (FK 부모 행)
- *   (기반려)       TRANS_REJT_REASON 존재 -> GEMS_REJECT
+ *   (기반려)       TRANS_REJT_REASON 존재 -> 처리 대상 제외 (SKIP, INTAKE 적재/이력/EMS 반려 요청 없음)
+ *   ※ 기반려 확인은 INTAKE 보다 먼저 한다
  *   STOCK_CHECK  가용재고 = 총재고 - 라인재고
  *                  가용 >= 요청 : 전량이체, 가용 < 요청 : GEMS_REJECT (부분이체 없음)
  *   ERP_MAPPING    필드/코드 매핑 -> STOCK_MAPPED_FCT 의 PI_* 컬럼 갱신
@@ -269,6 +270,10 @@ public class TransferService {
             LOG.warn("[TRANSFER] PARTREQ_OID 누락 -> 수신 건너뜀 {}", item);
             return false;
         }
+        if (isPreRejected(item)) {
+            LOG.info("[TRANSFER] 기반려 청구 -> 수신 제외 PARTREQ_OID={}", oid);
+            return false;
+        }
         Map<String, Object> prior = repository.selectPriorState(oid, PROCESS_TYPE_NEW_TRANSFER);
         if (toInt(prior.get("TOTAL_CNT")) > 0) {
             LOG.info("[TRANSFER] 이미 처리 이력이 있는 건 -> 수신 건너뜀 PARTREQ_OID={}", oid);
@@ -361,9 +366,20 @@ public class TransferService {
         return processNew(item, oid, fieldMaps, execType, prior);
     }
 
+    /** 기반려 건 여부 : EMS 가 TRANS_REJT_REASON 을 채워서 보낸 청구 */
+    private boolean isPreRejected(Map<String, Object> item) {
+        return !isBlank(str(item.get(TRANS_REJT_REASON)));
+    }
+
     /** 신규이체 처리 : INTAKE -> STOCK_CHECK -> ERP_MAPPING -> ERP_TRANSFER -> GEMS_APPROVAL */
     private String processNew(Map<String, Object> item, final String oid, List<Map<String, Object>> fieldMaps,
                               String execType, Map<String, Object> prior) {
+        // 기반려 건(EMS가 TRANS_REJT_REASON 을 채워 보낸 건) : 처리 대상에서 제외. 적재, 이력, EMS 반려 요청 모두 하지 않는다
+        if (isPreRejected(item)) {
+            LOG.info("[TRANSFER] 기반려 청구 -> 처리 대상 제외(SKIP) PARTREQ_OID={}, 사유={}", oid,
+                    str(item.get(TRANS_REJT_REASON)));
+            return OUT_SKIP;
+        }
         // 챗봇 수신으로 PENDING 저장된 건 : 수신 때 만든 PROCESS_ID, STOCK_MAPPED_FCT 헤더, INTAKE 이력 행을 이어서 쓴다
         String pendingProcessId = toInt(prior.get("PENDING_CNT")) > 0 ? str(prior.get("PENDING_PROCESS_ID")) : null;
         Long pendingLogId = (pendingProcessId != null && prior.get("PENDING_LOG_ID") instanceof Number)
@@ -394,13 +410,6 @@ public class TransferService {
             logId = step.insertLog(ctx, STEP_INTAKE, STATUS_IN_PROGRESS, null, null, null);
         }
 
-        /* ---------- 기반려 건 ---------- */
-        String gemsRejectReason = str(newRow.get(TRANS_REJT_REASON));
-        if (!isBlank(gemsRejectReason)) {
-            LOG.info("[TRANSFER] 기반려 청구 -> 반려 PARTREQ_OID={}, 사유={}", oid, gemsRejectReason);
-            step.updateLog(ctx, logId, STATUS_REJECTED, null, null, gemsRejectReason);
-            return step.reject(ctx, gemsRejectReason);
-        }
         step.updateLog(ctx, logId, STATUS_SUCCESS, null, null, null);
 
         /* ---------- STOCK_CHECK : 가용재고 확인 ---------- */

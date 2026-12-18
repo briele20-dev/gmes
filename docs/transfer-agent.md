@@ -200,9 +200,9 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 ### 5.3 신규 처리 단계 (`processNew`)
 
 ```
-INTAKE          STOCK_NEW_FCT 적재 (MERGE) + STOCK_MAPPED_FCT 헤더 생성   SUCCESS / ERROR
+(기반려 확인)    TRANS_REJT_REASON 값 있음 → 처리 대상 제외 (SKIP). 적재, 이력, EMS 반려 요청 없음
   ↓
-(기반려 확인)    TRANS_REJT_REASON 값 있음 → GEMS_REJECT
+INTAKE          STOCK_NEW_FCT 적재 (MERGE) + STOCK_MAPPED_FCT 헤더 생성   SUCCESS / ERROR
   ↓
 STOCK_CHECK   가용재고 = 총재고 - 라인재고
                 요청수량 <= 0          → REJECTED → GEMS_REJECT (요청수량 오류)
@@ -328,7 +328,7 @@ ERP 이체(신규이체)와 ERP 역이체(후속처리)가 위 표의 "반려 �
 
 - 요청: `PARTREQ_OID`(내부 식별키), `AGENT_STATUS`. 응답: 처리 성공 여부(`RESULT_CD`), 오류 메시지(`RESULT_MSG`). 경로는 `transfer.if.ems.path.agent-status`(기본 `/if/transfer/agent-status`)입니다.
 - 위 표에 없는 조합은 호출하지 않습니다. 신규의 REJECTED는 EMS 반려 요청(GEMS_REJECT)이 성공한 뒤에 F가 나갑니다.
-- INTAKE를 `IN_PROGRESS`로 먼저 등록한 뒤 `SUCCESS`(기반려면 `REJECTED`)로 바꿉니다.
+- INTAKE를 `IN_PROGRESS`로 먼저 등록한 뒤 `SUCCESS`로 바꿉니다. 기반려 건은 INTAKE 전에 SKIP 되어 이력이 남지 않습니다.
 - 이미 처리된 건의 중복 청구 반려는 원 처리의 상태(Y 등)를 덮어쓰지 않도록 IF-06을 호출하지 않습니다.
 - IF-06 호출이 실패해도(오류 응답, 연결 실패, 타임아웃) 처리 흐름에는 영향이 없고 로그만 남깁니다. 재시도하지 않습니다.
 - 후속처리의 `PARTREQ_OID`는 원 신규이체와 같으므로 후속처리 상태(P / Y / F)가 같은 식별키의 상태를 갱신합니다.
@@ -348,7 +348,7 @@ ERP 이체(신규이체)와 ERP 역이체(후속처리)가 위 표의 "반려 �
 | ORIGINAL_NOT_FOUND | 원이체 내역 없음 (후속처리) |
 | MAPPING_FAIL | 역이체 변환 실패 (후속처리) |
 
-기반려 건은 EMS가 보낸 `TRANS_REJT_REASON`을 그대로 반려사유로 씁니다.
+기반려 건(EMS가 `TRANS_REJT_REASON`을 채워 보낸 건)은 처리 대상에서 제외(SKIP)하므로 Agent는 반려 요청을 보내지 않습니다.
 
 ### 5.7 숫자 처리
 
@@ -570,7 +570,7 @@ EMS 1번 IF가 연동되기 전에는 `STOCK_NEW_FCT_EMS` 테이블을 EMS 응�
 | TEST-001 | 가용 80 ≥ 요청 50 | 전량이체 (FULL) |
 | TEST-002 | 가용 20 < 요청 50 | 반려 (SHORT_STOCK, 부분이체 없음) |
 | TEST-003 | 가용 0 | 반려 (가용재고 없음) |
-| TEST-004 | TRANS_REJT_REASON 있음 | 반려 (기반려) |
+| TEST-004 | TRANS_REJT_REASON 있음 | 처리 대상 제외 (SKIP, 기반려) |
 | TEST-005 | 요청수량 0 | 반려 (요청수량 오류) |
 | TEST-001 (2번째 행) | 같은 목록 안의 중복 | 건너뜀 (SKIP) |
 
