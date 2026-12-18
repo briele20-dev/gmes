@@ -378,7 +378,7 @@ public class TransferStepSupport {
         }
 
         String resultMsg = str(stepResult.get(RESULT_MSG));
-        String reason = isBlank(resultMsg) ? message(msgCd, defaultMsg) : resultMsg;
+        String reason = isBlank(resultMsg) ? message(MSG_TYPE_REJECT, msgCd, defaultMsg) : resultMsg;
 
         // 실패한 단계 이력을 REJECTED 로 바꾸고 반려사유 저장 (응답코드/메시지는 그대로)
         Object logId = stepResult.get(LOG_ID);
@@ -395,11 +395,6 @@ public class TransferStepSupport {
         }
         LOG.info("[FOLLOW-UP] 반려사유 이력 저장만 함 (EMS 전송 안 함) PARTREQ_OID={}, 사유={}", ctx.get(PARTREQ_OID), reason);
         return OUT_REJECT;
-    }
-
-    /** STOCK_MSG_MAP_MST 반려 메시지 문구 (없거나 조회 실패면 기본 문구) */
-    public String message(String msgCd, String defaultText) {
-        return message(MSG_TYPE_REJECT, msgCd, defaultText);
     }
 
     /** STOCK_MSG_MAP_MST 메시지 문구 (MSG_TYPE_CD 지정. 없거나 조회 실패면 기본 문구) */
