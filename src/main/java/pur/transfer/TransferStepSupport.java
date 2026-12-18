@@ -399,8 +399,13 @@ public class TransferStepSupport {
 
     /** STOCK_MSG_MAP_MST 반려 메시지 문구 (없거나 조회 실패면 기본 문구) */
     public String message(String msgCd, String defaultText) {
+        return message(MSG_TYPE_REJECT, msgCd, defaultText);
+    }
+
+    /** STOCK_MSG_MAP_MST 메시지 문구 (MSG_TYPE_CD 지정. 없거나 조회 실패면 기본 문구) */
+    public String message(String msgTypeCd, String msgCd, String defaultText) {
         try {
-            String text = repository.selectMessage(MSG_TYPE_REJECT, msgCd);
+            String text = repository.selectMessage(msgTypeCd, msgCd);
             return isBlank(text) ? defaultText : text;
         } catch (RuntimeException e) {
             LOG.warn("[TRANSFER] 메시지 마스터 조회 실패 MSG_CD={}", msgCd, e);

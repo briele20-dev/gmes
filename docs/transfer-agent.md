@@ -19,6 +19,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | `src/main/java/.../transfer/TransferIfClient.java` | EMS(1~6번 IF), ERP(7번 IF) 호출 클라이언트 |
 | `src/main/java/.../transfer/TransferRepository.java` | DB 접근 (MyBatis `SqlSession`) |
 | `src/main/java/.../transfer/TransferService.java` | 신규이체 프로세스 `runTransferProcess()` |
+| `src/main/java/.../transfer/TransferManualService.java` | 챗봇 이체요청 API 처리 (수신 / 실행 분기, 건별 분류, 응답 조립, 비동기 실행) |
 | `src/main/java/.../transfer/TransferFollowUpService.java` | 후속처리(반품, 택배 0건) 프로세스 `runFollowUpProcess()` |
 | `src/main/java/.../transfer/TransferStepSupport.java` | 두 프로세스 공통: 외부 IF 단계 실행, 상태 이력, 반려 규칙, To Bin 요청 구성 |
 | `src/main/java/.../transfer/TransferLockSupport.java` | 프로세스 실행 락(`STOCK_AGENT_LOCK`) 선점, 연장, 해제 |
@@ -134,6 +135,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 
 | 코드 | 의미 |
 |---|---|
+| PENDING | 처리 대기 (챗봇 수신 후 아직 이체 처리 전. STEP_CD=INTAKE) |
 | IN_PROGRESS | 처리중 |
 | SUCCESS | 성공 |
 | REJECTED | 반려 |
@@ -159,6 +161,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | TOTAL | 수신 건수 |
 | EXCLUDED_IN_LIST | 수신 목록 내 중복으로 제외 (5.2-1) |
 | EXCLUDED_RECEIVED | 이미 접수된 건으로 제외 (5.2-1) |
+| SKIPPED_PENDING | 챗봇 실행 요청에 없는 건이라 건너뜀 (PENDING 유지, 다음 배치에서 처리) |
 | FULL | 전량이체 완료 |
 | RESUME | EMS 승인 재시도 성공 |
 | REJECT | 반려 완료 |
@@ -477,9 +480,51 @@ Oracle은 null 값을 바인딩할 때 타입을 지정하지 않으면 오류�
 
 ## 7. 실행 방법
 
+### 7.0 챗봇 이체요청 API (수신 / 실행)
+
+`POST /bp/pur/transfer/run` (EXEC_TYPE_MANUAL). JSON 본문의 `partreq_oids` 유무로 분기합니다. 처리는 `TransferManualService`가 맡고 이체 로직은 `TransferService`를 그대로 씁니다. `request_id`, `requested_by`는 로그에만 남깁니다.
+
+**수신** (`partreq_oids` 없음/빈 배열): IF-1 청구목록을 받아 중복 검증(5.2-1) 후 이력이 없는 건만 `STOCK_PROCESS_FCT`에 `INTAKE / PENDING`으로 저장합니다. 이체 처리는 하지 않으며 `STOCK_NEW_FCT.EXEC_TYPE_CD`는 비워 둡니다(이체 처리를 시작할 때 BATCH/MANUAL이 채워짐).
+
+```json
+요청 { "request_id": "REQ-1", "requested_by": "hong" }
+응답 { "mode": "RECEIVE", "result": "SUCCESS", "loaded_count": 12,
+       "loaded_at": "2026-12-11T10:15:03+09:00", "message": "신규 청구 12건 적재 완료" }
+```
+
+**실행** (`partreq_oids` 있음): 요청한 건만 이체 처리합니다. 실행 락을 잡고 건별로 분류해 즉시 응답하고, 이체 처리는 백그라운드 스레드에서 진행합니다(비동기). 요청하지 않은 PENDING 건은 건너뛰고 다음 배치에서 처리합니다. 실행 때 IF-1 목록을 다시 조회하므로 재고는 실행 시점 기준입니다.
+
+```json
+요청 { "request_id": "REQ-2", "requested_by": "hong", "partreq_oids": ["486400", "486401"] }
+응답 { "mode": "EXECUTE", "request_id": "REQ-2", "result": "PARTIAL",
+       "items": [ { "partreq_oid": "486400", "result": "EXECUTED", "message": "실행 시작" },
+                  { "partreq_oid": "486401", "result": "COMPLETED",
+                    "message": "해당 이체요청 건은 이미 처리가 완료된 건으로, 즉시 실행이 불가합니다." } ],
+       "message": "" }
+```
+
+| 건별 result | 판단 (우선순위 순) | 실행 |
+|---|---|---|
+| COMPLETED | GEMS_APPROVAL 성공 이력 | 불가 |
+| REJECTED | 반려 이력 | 불가 |
+| ERROR | ERROR / UNKNOWN / ERROR_CONFIRMED 이력 (재시도는 배치가 함) | 불가 |
+| ALREADY_RUNNING | ERP 이체 진행 중 또는 승인 대기. 락이 잡혀 있어도 이 값 | 불가 |
+| EXECUTED | PENDING, 또는 이력은 없고 현재 IF-1 목록에 있음 | 실행 |
+| NOT_FOUND | 이력도 목록에도 없음 | 불가 |
+
+전체 result: 전부 EXECUTED면 SUCCESS, 일부면 PARTIAL, 없으면 FAIL. 락이 잡혀 있으면(배치 또는 다른 요청 실행 중) 전부 ALREADY_RUNNING, FAIL, 안내 message. 안내 문구는 `STOCK_MSG_MAP_MST`(`MSG_TYPE_CD=MANUAL`)에서 가져오고 없으면 코드의 기본 문구를 씁니다.
+
+**PENDING 이어받기**: PENDING 건을 처리할 때(챗봇 실행, 배치 모두) 수신 때 만든 `PROCESS_ID`를 그대로 쓰고 `STOCK_MAPPED_FCT` 헤더와 INTAKE 이력은 새로 만들지 않고 PENDING 행을 IN_PROGRESS로 바꿔 이어갑니다. INTAKE에서 오류가 나면 PENDING으로 남아 다음 배치가 다시 처리합니다. 배치는 `partreq_oids` 없이 전체를 바로 처리하므로 PENDING 건도 함께 처리합니다.
+
+**PC 확인 시나리오** (`TEST_STOCK_NEW_FCT_EMS.sql` 기준)
+1. 수신 호출 → `STOCK_PROCESS_FCT`에 INTAKE/PENDING, `EXEC_TYPE_CD` NULL. 재호출해도 중복 적재 없음
+2. 일부 `partreq_oids`로 실행 → 요청 건만 이체, 나머지는 PENDING 유지
+3. 배치 실행 → 남은 PENDING 이체 처리 (같은 `PROCESS_ID`, `EXEC_TYPE_CD`=BATCH)
+4. 완료/반려/오류 건 재요청 → 건별 안내 문구
+
 | URL | 설명 |
 |---|---|
-| `POST /bp/pur/transfer/run` | 신규이체 프로세스 1회 실행 |
+| `POST /bp/pur/transfer/run` | 챗봇 이체요청 API. `partreq_oids` 없으면 수신(PENDING 적재), 있으면 실행 (7.0 참고) |
 | `POST /bp/pur/transfer/follow-up/run` | 후속처리 프로세스 1회 실행 |
 | `GET/POST /bp/pur/transfer/follow-up` | 5번 IF 후속처리 대상 조회만 (처리하지 않음) |
 

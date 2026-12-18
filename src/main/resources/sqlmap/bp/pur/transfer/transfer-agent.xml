@@ -420,6 +420,13 @@
                             THEN 1 ELSE 0 END), 0)                                  AS REJECTED_CNT
              , NVL(SUM(CASE WHEN STATUS_CD = 'ERROR_CONFIRMED'
                             THEN 1 ELSE 0 END), 0)                                  AS CONFIRMED_CNT
+             , NVL(SUM(CASE WHEN STATUS_CD IN ('ERROR', 'UNKNOWN', 'ERROR_CONFIRMED')
+                            THEN 1 ELSE 0 END), 0)                                  AS ERROR_CNT
+             , NVL(SUM(CASE WHEN STATUS_CD = 'PENDING'
+                            THEN 1 ELSE 0 END), 0)                                  AS PENDING_CNT
+             , MAX(CASE WHEN STATUS_CD = 'PENDING' THEN PROCESS_ID END)             AS PENDING_PROCESS_ID
+             , MAX(CASE WHEN STATUS_CD = 'PENDING' THEN LOG_ID END)                 AS PENDING_LOG_ID
+             , COUNT(*)                                                             AS TOTAL_CNT
           FROM STOCK_PROCESS_FCT
          WHERE PARTREQ_OID     = #{p.PARTREQ_OID}
            AND PROCESS_TYPE_CD = #{p.PROCESS_TYPE_CD}

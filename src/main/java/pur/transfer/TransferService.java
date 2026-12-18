@@ -84,37 +84,82 @@ public class TransferService {
      * @param execType 실행유형 : EXEC_TYPE_BATCH (스케줄러) / EXEC_TYPE_MANUAL (챗봇 즉시 실행 요청)
      */
     public Map<String, Object> runTransferProcess(String execType) {
+        return runTransferProcess(execType, null);
+    }
+
+    /**
+     * @param params 실행 조건 (선택). "partreq_oids"(List) 가 있으면 그 PARTREQ_OID 건만 이체 처리하고,
+     *               나머지 건(PENDING 등)은 건너뛰어 다음 배치에서 처리한다. 없으면 전체 처리.
+     */
+    public Map<String, Object> runTransferProcess(String execType, Map<String, Object> params) {
         // 배치/챗봇/다중 서버 동시 실행 방지 : DB 락을 못 잡으면 기다리지 않고 ALREADY_RUNNING 반환
         String token = lockSupport.tryAcquire(LOCK_TRANSFER, execType);
         if (token == null) {
             return lockSupport.alreadyRunning(LOCK_TRANSFER);
         }
         try {
-            return executeTransferProcess(execType, token);
+            Map<String, Object> summary = newSummary();
+            List<Map<String, Object>> list = fetchNewRequests(summary);
+            if (list == null) {
+                return summary;
+            }
+            return processRequests(execType, list, partreqOidsOf(params), token, summary);
         } finally {
             lockSupport.release(LOCK_TRANSFER, token);
         }
     }
 
-    private Map<String, Object> executeTransferProcess(String execType, String lockToken) {
+    /** params 의 partreq_oids -> Set. 없거나 비어 있으면 null (전체 처리) */
+    private static Set<String> partreqOidsOf(Map<String, Object> params) {
+        Object v = params == null ? null : params.get("partreq_oids");
+        if (!(v instanceof java.util.Collection)) {
+            return null;
+        }
+        Set<String> oids = new java.util.LinkedHashSet<String>();
+        for (Object o : (java.util.Collection<?>) v) {
+            String oid = str(o);
+            if (!isBlank(oid)) {
+                oids.add(oid.trim());
+            }
+        }
+        return oids.isEmpty() ? null : oids;
+    }
+
+    /** 처리 건수 요약 초기값 */
+    Map<String, Object> newSummary() {
         Map<String, Object> summary = new LinkedHashMap<String, Object>();
-        for (String k : new String[] {"TOTAL", EXCLUDED_IN_LIST, EXCLUDED_RECEIVED, OUT_FULL, OUT_RESUME, OUT_REJECT,
+        for (String k : new String[] {"TOTAL", EXCLUDED_IN_LIST, EXCLUDED_RECEIVED, SKIPPED_PENDING,
+                OUT_FULL, OUT_RESUME, OUT_REJECT,
                 OUT_DUPLICATE, OUT_HOLD, OUT_SKIP, OUT_ERROR, OUT_UNKNOWN, OUT_CONFIRMED}) {
             summary.put(k, 0);
         }
+        return summary;
+    }
 
+    /**
+     * [IF-1] 청구목록 조회 + 중복 검증 (수신 내 중복, 기접수 제외).
+     * 청구목록이 없으면 summary 에 RESULT=NO_DATA 를 넣고 null 을 반환한다.
+     */
+    List<Map<String, Object>> fetchNewRequests(Map<String, Object> summary) {
         // [IF-1] 재고 이체 청구목록 조회 (테스트 모드면 STOCK_NEW_FCT_EMS 조회)
         List<Map<String, Object>> list = getTransferRequestList();
         if (list == null || list.isEmpty()) {
             LOG.info("[TRANSFER] 이체 청구목록 없음. 프로세스 종료");
             summary.put("RESULT", "NO_DATA");
-            return summary;
+            return null;
         }
         summary.put("TOTAL", list.size());
 
         // 중복 검증 : 수신 목록 내 중복, Agent 기접수 건은 처리 대상에서 제외 (신규 미처리 건만 처리)
-        list = filterNewRequests(list, summary);
+        return filterNewRequests(list, summary);
+    }
 
+    /**
+     * 락을 이미 잡은 상태에서 목록을 건별로 처리한다 (락 해제는 호출 측).
+     * @param onlyOids 값이 있으면 이 PARTREQ_OID 건만 처리하고 나머지는 건너뛴다 (SKIPPED_PENDING)
+     */
+    Map<String, Object> processRequests(String execType, List<Map<String, Object>> list, Set<String> onlyOids,
+                                        String lockToken, Map<String, Object> summary) {
         // 필드 매핑 마스터는 실행당 1회만 조회
         List<Map<String, Object>> fieldMaps = repository.selectFieldMapList();
 
@@ -127,6 +172,11 @@ public class TransferService {
                 return summary;
             }
             String oid = str(item.get(PARTREQ_OID));
+            // 즉시 실행 요청 : 요청하지 않은 건(PENDING 등)은 그대로 두고 다음 배치에서 처리
+            if (onlyOids != null && !onlyOids.contains(oid)) {
+                increase(summary, SKIPPED_PENDING);
+                continue;
+            }
             try {
                 increase(summary, processItem(item, oid, seenOids, fieldMaps, execType));
             } catch (Exception e) {
@@ -150,7 +200,7 @@ public class TransferService {
      *    (같은 PARTREQ_OID 는 재시도/승인 재시도/중복 청구 반려 판단이 processItem 에서 따로 처리하므로 제외하지 않는다)
      * groupKey 4개 중 하나라도 비어 있으면 중복 판단을 할 수 없어 두 검증 모두 건너뛴다 (PARTREQ_OID 기준 기존 로직).
      */
-    private List<Map<String, Object>> filterNewRequests(List<Map<String, Object>> list, Map<String, Object> summary) {
+    List<Map<String, Object>> filterNewRequests(List<Map<String, Object>> list, Map<String, Object> summary) {
         List<Map<String, Object>> kept = new ArrayList<Map<String, Object>>(list.size());
         Map<String, String> firstOidByKey = new HashMap<String, String>();   // groupKey -> 먼저 나온 PARTREQ_OID
         int inList = 0;
@@ -208,12 +258,43 @@ public class TransferService {
     }
 
     /**
+     * 챗봇 수신 : 청구 1건을 STOCK_PROCESS_FCT 에 INTAKE / PENDING (처리 대기)으로 저장한다.
+     * 이체 처리는 하지 않는다. STOCK_NEW_FCT.EXEC_TYPE_CD 는 비워 두고, 실제 이체 처리를 시작할 때 채워진다.
+     * 이미 이력이 있는 건(PENDING 포함)은 저장하지 않는다.
+     * @return 새로 저장했으면 true
+     */
+    boolean receivePending(Map<String, Object> item) {
+        String oid = str(item.get(PARTREQ_OID));
+        if (isBlank(oid)) {
+            LOG.warn("[TRANSFER] PARTREQ_OID 누락 -> 수신 건너뜀 {}", item);
+            return false;
+        }
+        Map<String, Object> prior = repository.selectPriorState(oid, PROCESS_TYPE_NEW_TRANSFER);
+        if (toInt(prior.get("TOTAL_CNT")) > 0) {
+            LOG.info("[TRANSFER] 이미 처리 이력이 있는 건 -> 수신 건너뜀 PARTREQ_OID={}", oid);
+            return false;
+        }
+        Map<String, Object> ctx = newContext(oid, repository.nextProcessId());
+        try {
+            Map<String, Object> newRow = normalizeNew(item);
+            newRow.put(EXEC_TYPE_CD, null);   // 이체 처리 시작 때 BATCH / MANUAL 로 채워진다
+            repository.mergeNew(newRow);
+            repository.insertMapped(ctx);
+            step.insertLog(ctx, STEP_INTAKE, STATUS_PENDING, null, null, null);
+            return true;
+        } catch (RuntimeException e) {
+            LOG.error("[TRANSFER] 수신(PENDING 저장) 실패 PARTREQ_OID={}", oid, e);
+            return false;
+        }
+    }
+
+    /**
      * 청구목록 조회.
      * [TEMP] 1번 IF 연동 전에는 transfer.test.request-list-source=DB 로 두고
      *        STOCK_NEW_FCT_EMS 테이블을 EMS 응답 대신 사용한다.
      *        EMS 연동 완료 후 분기와 requestListSource 필드를 지우고 ifClient 호출만 남긴다.
      */
-    private List<Map<String, Object>> getTransferRequestList() {
+    List<Map<String, Object>> getTransferRequestList() {
         if (REQUEST_LIST_SOURCE_DB.equalsIgnoreCase(requestListSource)) {
             LOG.warn("[TRANSFER][TEST] 1번 IF 대신 STOCK_NEW_FCT_EMS 테이블에서 청구목록 조회");
             return repository.selectTestEmsRequestList();
@@ -277,13 +358,17 @@ public class TransferService {
         }
 
         // 5) 신규 처리 (이력 없음 or ERP 이체 전 단계에서 실패했던 건)
-        return processNew(item, oid, fieldMaps, execType);
+        return processNew(item, oid, fieldMaps, execType, prior);
     }
 
     /** 신규이체 처리 : INTAKE -> STOCK_CHECK -> ERP_MAPPING -> ERP_TRANSFER -> GEMS_APPROVAL */
     private String processNew(Map<String, Object> item, final String oid, List<Map<String, Object>> fieldMaps,
-                              String execType) {
-        Map<String, Object> ctx = newContext(oid, repository.nextProcessId());
+                              String execType, Map<String, Object> prior) {
+        // 챗봇 수신으로 PENDING 저장된 건 : 수신 때 만든 PROCESS_ID, STOCK_MAPPED_FCT 헤더, INTAKE 이력 행을 이어서 쓴다
+        String pendingProcessId = toInt(prior.get("PENDING_CNT")) > 0 ? str(prior.get("PENDING_PROCESS_ID")) : null;
+        Long pendingLogId = (pendingProcessId != null && prior.get("PENDING_LOG_ID") instanceof Number)
+                ? Long.valueOf(((Number) prior.get("PENDING_LOG_ID")).longValue()) : null;
+        Map<String, Object> ctx = newContext(oid, isBlank(pendingProcessId) ? repository.nextProcessId() : pendingProcessId);
 
         /* ---------- INTAKE : STOCK_NEW_FCT 적재 + STOCK_MAPPED_FCT 헤더 생성 ---------- */
         // FK 때문에 STOCK_NEW_FCT -> STOCK_MAPPED_FCT(헤더) 를 먼저 만들어야 STOCK_PROCESS_FCT 이력을 남길 수 있다.
@@ -292,14 +377,22 @@ public class TransferService {
             newRow = normalizeNew(item);
             newRow.put(EXEC_TYPE_CD, execType);   // BATCH / MANUAL (최초 적재 값 유지)
             repository.mergeNew(newRow);
-            repository.insertMapped(ctx);
+            if (isBlank(pendingProcessId)) {
+                repository.insertMapped(ctx);
+            }
         } catch (RuntimeException e) {
             // 다음 실행 때 신규로 재처리된다 (INTAKE ERROR 는 중복/보류 판단에 쓰이지 않음)
             LOG.error("[TRANSFER] INTAKE 실패 PARTREQ_OID={}", oid, e);
             step.recordIntakeError(ctx, e);
             return OUT_ERROR;
         }
-        Long logId = step.insertLog(ctx, STEP_INTAKE, STATUS_IN_PROGRESS, null, null, null);   // IF-06 : P 처리중
+        Long logId;
+        if (pendingLogId != null) {
+            logId = pendingLogId;
+            step.updateLog(ctx, logId, STATUS_IN_PROGRESS, null, null, null);   // PENDING -> IN_PROGRESS
+        } else {
+            logId = step.insertLog(ctx, STEP_INTAKE, STATUS_IN_PROGRESS, null, null, null);
+        }
 
         /* ---------- 기반려 건 ---------- */
         String gemsRejectReason = str(newRow.get(TRANS_REJT_REASON));
