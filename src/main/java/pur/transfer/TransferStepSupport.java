@@ -408,7 +408,7 @@ public class TransferStepSupport {
             String text = repository.selectMessage(msgTypeCd, msgCd);
             return isBlank(text) ? defaultText : text;
         } catch (RuntimeException e) {
-            LOG.warn("[TRANSFER] 메시지 마스터 조회 실패 MSG_CD={}", msgCd, e);
+            LOG.warn("[TRANSFER] 메시지 마스터 조회 실패 MSG_TYPE_CD={}, MSG_CD={}", msgTypeCd, msgCd, e);
             return defaultText;
         }
     }
