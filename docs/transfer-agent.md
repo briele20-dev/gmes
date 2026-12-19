@@ -19,6 +19,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | `src/main/java/.../transfer/TransferIfClient.java` | EMS(1~6번 IF), ERP(7번 IF) 호출 클라이언트 |
 | `src/main/java/.../transfer/TransferRepository.java` | DB 접근 (MyBatis `SqlSession`) |
 | `src/main/java/.../transfer/TransferService.java` | 신규이체 프로세스 `runTransferProcess()` |
+| `src/main/java/.../transfer/TransferManualService.java` | 챗봇 이체요청 API 처리 (수신 / 실행 분기, 건별 분류, 응답 조립, 비동기 실행) |
 | `src/main/java/.../transfer/TransferFollowUpService.java` | 후속처리(반품, 택배 0건) 프로세스 `runFollowUpProcess()` |
 | `src/main/java/.../transfer/TransferStepSupport.java` | 두 프로세스 공통: 외부 IF 단계 실행, 상태 이력, 반려 규칙, To Bin 요청 구성 |
 | `src/main/java/.../transfer/TransferLockSupport.java` | 프로세스 실행 락(`STOCK_AGENT_LOCK`) 선점, 연장, 해제 |
@@ -35,7 +36,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 
 | 번호 | IF | 방향 | 호출 시점 | 메서드 | 보내는 값 |
 |---|---|---|---|---|---|
-| 1 | 재고 이체 청구목록 조회 | Agent → EMS | 수동 실행 | `getTransferRequestList()` | 없음 |
+| 1 | 재고 이체 청구목록 조회 | Agent → EMS | 수동 실행 (수신 후 중복 검증, 5.2-1) | `getTransferRequestList()` | 없음 |
 | 2 | To Bin 변경 및 이체승인 | Agent → EMS | ERP 재고 이체 성공 후 | `approveTransfer()` | Bin 요청 필드 (아래) |
 | 3 | 이체 반려 요청 | Agent → EMS | 반려 발생 시 | `rejectTransfer()` | PARTREQ_OID, TRANS_REJT_REASON(반려사유) |
 | 4 | EMS 재고 원복 요청 | Agent → EMS | 반품, 택배 0수량 건의 ERP 재고 역이체 성공 후, `STOCK_RESTORE_FCT` 적재 후 | `restoreToBin()` | Bin 요청 필드 (아래) |
@@ -134,6 +135,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 
 | 코드 | 의미 |
 |---|---|
+| PENDING | 처리 대기 (챗봇 수신 후 아직 이체 처리 전. STEP_CD=INTAKE) |
 | IN_PROGRESS | 처리중 |
 | SUCCESS | 성공 |
 | REJECTED | 반려 |
@@ -149,13 +151,17 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 
 1. 1번 IF로 청구목록을 조회합니다.
 2. 응답이 없으면 `NO_DATA`를 반환하고 종료합니다.
-3. 필드 매핑 마스터(`STOCK_FIELD_MAP_MST`)는 실행할 때 한 번만 조회합니다.
-4. 목록을 한 건씩 처리합니다. 한 건에서 오류가 나도 다음 건은 계속 처리합니다.
-5. 처리 건수 요약을 반환합니다.
+3. 중복 검증(5.2-1)으로 수신 목록 내 중복 건과 이미 접수된 건을 처리 대상에서 제외합니다.
+4. 필드 매핑 마스터(`STOCK_FIELD_MAP_MST`)는 실행할 때 한 번만 조회합니다.
+5. 목록을 한 건씩 처리합니다. 한 건에서 오류가 나도 다음 건은 계속 처리합니다.
+6. 처리 건수 요약을 반환합니다.
 
 | 요약 키 | 의미 |
 |---|---|
 | TOTAL | 수신 건수 |
+| EXCLUDED_IN_LIST | 수신 목록 내 중복으로 제외 (5.2-1) |
+| EXCLUDED_RECEIVED | 이미 접수된 건으로 제외 (5.2-1) |
+| SKIPPED_PENDING | 챗봇 실행 요청에 없는 건이라 건너뜀 (PENDING 유지, 다음 배치에서 처리) |
 | FULL | 전량이체 완료 |
 | RESUME | EMS 승인 재시도 성공 |
 | REJECT | 반려 완료 |
@@ -164,6 +170,18 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | SKIP | 같은 응답 안의 중복이라 건너뜀 |
 | ERROR / UNKNOWN | 기술오류 / 결과 미확인 (다음 배치에서 재시도) |
 | ERROR_CONFIRMED | 재시도 초과로 최종 오류 확정 |
+
+### 5.2-1 IF-1 수신 후 중복 검증 (`filterNewRequests`)
+
+목록을 받은 직후 아래 두 가지를 공통으로 검증해서 신규 미처리 건만 이체 프로세스로 넘깁니다. 청구목록 조회가 한 곳(`getTransferRequestList()`)이라 IF 호출과 `transfer.test.request-list-source=DB` 테스트 경로 모두 같이 적용됩니다.
+
+- 중복 판단 키(groupKey): `REQNUM` + `WONO` + `ITEMNUM` + `TO_SITEID` 4개 필드(앞뒤 공백 제거).
+- **수신 데이터 내 중복**: 같은 groupKey가 다른 `PARTREQ_OID`로 다시 나오면, 목록 순서상 먼저 나온 건만 남기고 나머지를 제외합니다 (`EXCLUDED_IN_LIST`).
+- **Agent 기접수**: `STOCK_NEW_FCT`에 같은 groupKey이면서 `PARTREQ_OID`가 다른 행이 있으면 제외합니다 (`EXCLUDED_RECEIVED`, `countReceivedByGroupKey`). 조회용 인덱스는 `IX_STOCK_NEW_FCT_01`입니다.
+- 같은 `PARTREQ_OID`는 제외하지 않습니다. 재시도, 승인 재시도, 중복 청구 반려는 아래 5.2의 판단이 그대로 처리합니다.
+- groupKey 4개 중 하나라도 비어 있으면 중복 판단을 할 수 없어 두 검증을 건너뛰고(WARN 로그) 기존 `PARTREQ_OID` 기준 판단으로 넘깁니다.
+- 제외된 건은 EMS 반려, `STOCK_PROCESS_FCT` 이력 저장 없이 로그만 남깁니다. EMS 목록에 계속 남아 있으면 매 배치마다 다시 수신되고 다시 제외됩니다.
+- 먼저 접수된 건이 나중에 반려되거나 오류 확정이 되어도, 같은 groupKey의 다른 `PARTREQ_OID`는 `STOCK_NEW_FCT`에 있는 한 계속 기접수로 보고 제외합니다.
 
 ### 5.2 중복·재처리 판단
 
@@ -182,9 +200,9 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 ### 5.3 신규 처리 단계 (`processNew`)
 
 ```
-INTAKE          STOCK_NEW_FCT 적재 (MERGE) + STOCK_MAPPED_FCT 헤더 생성   SUCCESS / ERROR
+(기반려 확인)    TRANS_REJT_REASON 값 있음 → 처리 대상 제외 (SKIP). 적재, 이력, EMS 반려 요청 없음
   ↓
-(기반려 확인)    TRANS_REJT_REASON 값 있음 → GEMS_REJECT
+INTAKE          STOCK_NEW_FCT 적재 (MERGE) + STOCK_MAPPED_FCT 헤더 생성   SUCCESS / ERROR
   ↓
 STOCK_CHECK   가용재고 = 총재고 - 라인재고
                 요청수량 <= 0          → REJECTED → GEMS_REJECT (요청수량 오류)
@@ -310,7 +328,7 @@ ERP 이체(신규이체)와 ERP 역이체(후속처리)가 위 표의 "반려 �
 
 - 요청: `PARTREQ_OID`(내부 식별키), `AGENT_STATUS`. 응답: 처리 성공 여부(`RESULT_CD`), 오류 메시지(`RESULT_MSG`). 경로는 `transfer.if.ems.path.agent-status`(기본 `/if/transfer/agent-status`)입니다.
 - 위 표에 없는 조합은 호출하지 않습니다. 신규의 REJECTED는 EMS 반려 요청(GEMS_REJECT)이 성공한 뒤에 F가 나갑니다.
-- INTAKE를 `IN_PROGRESS`로 먼저 등록한 뒤 `SUCCESS`(기반려면 `REJECTED`)로 바꿉니다.
+- INTAKE를 `IN_PROGRESS`로 먼저 등록한 뒤 `SUCCESS`로 바꿉니다. 기반려 건은 INTAKE 전에 SKIP 되어 이력이 남지 않습니다.
 - 이미 처리된 건의 중복 청구 반려는 원 처리의 상태(Y 등)를 덮어쓰지 않도록 IF-06을 호출하지 않습니다.
 - IF-06 호출이 실패해도(오류 응답, 연결 실패, 타임아웃) 처리 흐름에는 영향이 없고 로그만 남깁니다. 재시도하지 않습니다.
 - 후속처리의 `PARTREQ_OID`는 원 신규이체와 같으므로 후속처리 상태(P / Y / F)가 같은 식별키의 상태를 갱신합니다.
@@ -330,7 +348,7 @@ ERP 이체(신규이체)와 ERP 역이체(후속처리)가 위 표의 "반려 �
 | ORIGINAL_NOT_FOUND | 원이체 내역 없음 (후속처리) |
 | MAPPING_FAIL | 역이체 변환 실패 (후속처리) |
 
-기반려 건은 EMS가 보낸 `TRANS_REJT_REASON`을 그대로 반려사유로 씁니다.
+기반려 건(EMS가 `TRANS_REJT_REASON`을 채워 보낸 건)은 처리 대상에서 제외(SKIP)하므로 Agent는 반려 요청을 보내지 않습니다.
 
 ### 5.7 숫자 처리
 
@@ -439,6 +457,7 @@ GEMS_RESTORE             4번 IF: EMS 재고 원복 요청 (STOCK_RESTORE_FCT �
 | `mergeStockNew` | 신규 팩트 적재. 이미 있으면 최신 EMS 값으로 갱신 |
 | `mergeStockNewKeyOnly` | 키 컬럼만으로 STOCK_NEW_FCT 부모 행 생성 (INTAKE 실패, 원이체 없는 후속처리 건) |
 | `selectStockNewByOid` | 원이체 STOCK_NEW_FCT 행 조회 (4번 IF 요청 구성) |
+| `countReceivedByGroupKey` | IF-1 수신 후 기접수 검증 (같은 groupKey, 다른 PARTREQ_OID 건수) |
 | `selectNextFollowupId` / `insertStockFu` | FOLLOWUP_ID 채번 / 5번 IF 후속처리 대상 적재 |
 | `mergeStockFuKeyOnly` | 후속처리 INTAKE 실패 시 키 컬럼만으로 STOCK_FU_FCT 행 생성 |
 | `selectOriginalTransfer` | 후속처리 원이체(ERP 이체 성공한 마지막 신규이체)의 변환 데이터 조회 |
@@ -455,13 +474,57 @@ GEMS_RESTORE             4번 IF: EMS 재고 원복 요청 (STOCK_RESTORE_FCT �
 
 Oracle은 null 값을 바인딩할 때 타입을 지정하지 않으면 오류가 날 수 있어서 모든 파라미터에 `jdbcType`을 지정했습니다.
 
+프로젝트 SqlSession은 파라미터를 `p`(요청 파라미터)와 `g`(공통 정보)로 감싸서 넘기므로, 모든 파라미터는 `#{p.PARTREQ_OID}`처럼 `p.`를 붙여 참조합니다. `selectKey`의 `keyProperty`도 `p.LOG_ID`입니다. 이 형태로 쓰지 않으면 `Parameter 'XXX' not found. Available parameters are [p, g]` 오류가 납니다.
+
 ---
 
 ## 7. 실행 방법
 
+### 7.0 챗봇 이체요청 API (수신 / 실행)
+
+`POST /bp/pur/transfer/run` (EXEC_TYPE_MANUAL). JSON 본문의 `partreq_oids` 유무로 분기합니다. 처리는 `TransferManualService`가 맡고 이체 로직은 `TransferService`를 그대로 씁니다. `request_id`, `requested_by`는 로그에만 남깁니다.
+
+**수신** (`partreq_oids` 없음/빈 배열): IF-1 청구목록을 받아 중복 검증(5.2-1) 후 이력이 없는 건만 `STOCK_PROCESS_FCT`에 `INTAKE / PENDING`으로 저장합니다. 이체 처리는 하지 않으며 `STOCK_NEW_FCT.EXEC_TYPE_CD`는 비워 둡니다(이체 처리를 시작할 때 BATCH/MANUAL이 채워짐).
+
+```json
+요청 { "request_id": "REQ-1", "requested_by": "hong" }
+응답 { "mode": "RECEIVE", "result": "SUCCESS", "loaded_count": 12,
+       "loaded_at": "2026-12-11T10:15:03+09:00", "message": "신규 청구 12건 적재 완료" }
+```
+
+**실행** (`partreq_oids` 있음): 요청한 건만 이체 처리합니다. 실행 락을 잡고 건별로 분류해 즉시 응답하고, 이체 처리는 백그라운드 스레드에서 진행합니다(비동기). 요청하지 않은 PENDING 건은 건너뛰고 다음 배치에서 처리합니다. 실행 때 IF-1 목록을 다시 조회하므로 재고는 실행 시점 기준입니다.
+
+```json
+요청 { "request_id": "REQ-2", "requested_by": "hong", "partreq_oids": ["486400", "486401"] }
+응답 { "mode": "EXECUTE", "request_id": "REQ-2", "result": "PARTIAL",
+       "items": [ { "partreq_oid": "486400", "result": "EXECUTED", "message": "실행 시작" },
+                  { "partreq_oid": "486401", "result": "COMPLETED",
+                    "message": "해당 이체요청 건은 이미 처리가 완료된 건으로, 즉시 실행이 불가합니다." } ],
+       "message": "" }
+```
+
+| 건별 result | 판단 (우선순위 순) | 실행 |
+|---|---|---|
+| COMPLETED | GEMS_APPROVAL 성공 이력 | 불가 |
+| REJECTED | 반려 이력 | 불가 |
+| ERROR | ERROR / UNKNOWN / ERROR_CONFIRMED 이력 (재시도는 배치가 함) | 불가 |
+| ALREADY_RUNNING | ERP 이체 진행 중 또는 승인 대기. 락이 잡혀 있어도 이 값 | 불가 |
+| EXECUTED | PENDING, 또는 이력은 없고 현재 IF-1 목록에 있음 | 실행 |
+| NOT_FOUND | 이력도 목록에도 없음 | 불가 |
+
+전체 result: 전부 EXECUTED면 SUCCESS, 일부면 PARTIAL, 없으면 FAIL. 락이 잡혀 있으면(배치 또는 다른 요청 실행 중) 전부 ALREADY_RUNNING, FAIL, 안내 message. 안내 문구는 `STOCK_MSG_MAP_MST`(`MSG_TYPE_CD=MANUAL`)에서 가져오고 없으면 코드의 기본 문구를 씁니다.
+
+**PENDING 이어받기**: PENDING 건을 처리할 때(챗봇 실행, 배치 모두) 수신 때 만든 `PROCESS_ID`를 그대로 쓰고 `STOCK_MAPPED_FCT` 헤더와 INTAKE 이력은 새로 만들지 않고 PENDING 행을 IN_PROGRESS로 바꿔 이어갑니다. INTAKE에서 오류가 나면 PENDING으로 남아 다음 배치가 다시 처리합니다. 배치는 `partreq_oids` 없이 전체를 바로 처리하므로 PENDING 건도 함께 처리합니다.
+
+**PC 확인 시나리오** (`TEST_STOCK_NEW_FCT_EMS.sql` 기준)
+1. 수신 호출 → `STOCK_PROCESS_FCT`에 INTAKE/PENDING, `EXEC_TYPE_CD` NULL. 재호출해도 중복 적재 없음
+2. 일부 `partreq_oids`로 실행 → 요청 건만 이체, 나머지는 PENDING 유지
+3. 배치 실행 → 남은 PENDING 이체 처리 (같은 `PROCESS_ID`, `EXEC_TYPE_CD`=BATCH)
+4. 완료/반려/오류 건 재요청 → 건별 안내 문구
+
 | URL | 설명 |
 |---|---|
-| `POST /bp/pur/transfer/run` | 신규이체 프로세스 1회 실행 |
+| `POST /bp/pur/transfer/run` | 챗봇 이체요청 API. `partreq_oids` 없으면 수신(PENDING 적재), 있으면 실행 (7.0 참고) |
 | `POST /bp/pur/transfer/follow-up/run` | 후속처리 프로세스 1회 실행 |
 | `GET/POST /bp/pur/transfer/follow-up` | 5번 IF 후속처리 대상 조회만 (처리하지 않음) |
 
@@ -507,7 +570,7 @@ EMS 1번 IF가 연동되기 전에는 `STOCK_NEW_FCT_EMS` 테이블을 EMS 응�
 | TEST-001 | 가용 80 ≥ 요청 50 | 전량이체 (FULL) |
 | TEST-002 | 가용 20 < 요청 50 | 반려 (SHORT_STOCK, 부분이체 없음) |
 | TEST-003 | 가용 0 | 반려 (가용재고 없음) |
-| TEST-004 | TRANS_REJT_REASON 있음 | 반려 (기반려) |
+| TEST-004 | TRANS_REJT_REASON 있음 | 처리 대상 제외 (SKIP, 기반려) |
 | TEST-005 | 요청수량 0 | 반려 (요청수량 오류) |
 | TEST-001 (2번째 행) | 같은 목록 안의 중복 | 건너뜀 (SKIP) |
 

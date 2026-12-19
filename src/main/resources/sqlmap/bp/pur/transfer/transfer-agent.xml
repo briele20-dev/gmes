@@ -17,40 +17,40 @@
          ================================================================ -->
     <update id="mergeStockNew" parameterType="map">
         MERGE INTO STOCK_NEW_FCT T
-        USING (SELECT #{PARTREQ_OID, jdbcType=VARCHAR} AS PARTREQ_OID FROM DUAL) S
+        USING (SELECT #{p.PARTREQ_OID, jdbcType=VARCHAR} AS PARTREQ_OID FROM DUAL) S
            ON (T.PARTREQ_OID = S.PARTREQ_OID)
         WHEN MATCHED THEN
             UPDATE SET
-                   T.PROCESS_TYPE_CD    = #{PROCESS_TYPE_CD, jdbcType=VARCHAR}
-                 , T.SN_TYPE            = #{SN_TYPE, jdbcType=VARCHAR}
-                 , T.LOCATION           = #{LOCATION, jdbcType=VARCHAR}
-                 , T.ITEMNUM            = #{ITEMNUM, jdbcType=VARCHAR}
-                 , T.DESCRIPTION        = #{DESCRIPTION, jdbcType=VARCHAR}
-                 , T.STANDARD           = #{STANDARD, jdbcType=VARCHAR}
-                 , T.CURBAL             = #{CURBAL, jdbcType=NUMERIC}
-                 , T.REQUEST_CURBAL     = #{REQUEST_CURBAL, jdbcType=NUMERIC}
-                 , T.LINE_INV           = #{LINE_INV, jdbcType=NUMERIC}
-                 , T.BINNUM             = #{BINNUM, jdbcType=VARCHAR}
-                 , T.BASKET             = #{BASKET, jdbcType=VARCHAR}
-                 , T.LASTCODE           = #{LASTCODE, jdbcType=NUMERIC}
-                 , T.STATUS_NM          = #{STATUS_NM, jdbcType=VARCHAR}
-                 , T.TRANS_REQ_DT       = #{TRANS_REQ_DT, jdbcType=VARCHAR}
-                 , T.TO_SITEID          = #{TO_SITEID, jdbcType=VARCHAR}
-                 , T.TO_SITEID_NM       = #{TO_SITEID_NM, jdbcType=VARCHAR}
-                 , T.TRANS_LINE         = #{TRANS_LINE, jdbcType=VARCHAR}
-                 , T.TRANS_AREA         = #{TRANS_AREA, jdbcType=VARCHAR}
-                 , T.TO_LOCATION_NM     = #{TO_LOCATION_NM, jdbcType=VARCHAR}
-                 , T.TRANS_QTY          = #{TRANS_QTY, jdbcType=NUMERIC}
-                 , T.TO_BIN             = #{TO_BIN, jdbcType=VARCHAR}
-                 , T.TO_BASKET          = #{TO_BASKET, jdbcType=VARCHAR}
-                 , T.TRANS_COST         = #{TRANS_COST, jdbcType=NUMERIC}
-                 , T.MAXREC_DT          = #{MAXREC_DT, jdbcType=VARCHAR}
-                 , T.REQNUM             = #{REQNUM, jdbcType=VARCHAR}
-                 , T.WONO               = #{WONO, jdbcType=VARCHAR}
-                 , T.TRANS_REQBY_NM     = #{TRANS_REQBY_NM, jdbcType=VARCHAR}
-                 , T.TRANS_REJT_REASON  = #{TRANS_REJT_REASON, jdbcType=VARCHAR}
-                 , T.TRANS_DT           = #{TRANS_DT, jdbcType=VARCHAR}
-                 , T.EXEC_TYPE_CD       = NVL(T.EXEC_TYPE_CD, #{EXEC_TYPE_CD, jdbcType=VARCHAR})
+                   T.PROCESS_TYPE_CD    = #{p.PROCESS_TYPE_CD, jdbcType=VARCHAR}
+                 , T.SN_TYPE            = #{p.SN_TYPE, jdbcType=VARCHAR}
+                 , T.LOCATION           = #{p.LOCATION, jdbcType=VARCHAR}
+                 , T.ITEMNUM            = #{p.ITEMNUM, jdbcType=VARCHAR}
+                 , T.DESCRIPTION        = #{p.DESCRIPTION, jdbcType=VARCHAR}
+                 , T.STANDARD           = #{p.STANDARD, jdbcType=VARCHAR}
+                 , T.CURBAL             = #{p.CURBAL, jdbcType=NUMERIC}
+                 , T.REQUEST_CURBAL     = #{p.REQUEST_CURBAL, jdbcType=NUMERIC}
+                 , T.LINE_INV           = #{p.LINE_INV, jdbcType=NUMERIC}
+                 , T.BINNUM             = #{p.BINNUM, jdbcType=VARCHAR}
+                 , T.BASKET             = #{p.BASKET, jdbcType=VARCHAR}
+                 , T.LASTCODE           = #{p.LASTCODE, jdbcType=NUMERIC}
+                 , T.STATUS_NM          = #{p.STATUS_NM, jdbcType=VARCHAR}
+                 , T.TRANS_REQ_DT       = #{p.TRANS_REQ_DT, jdbcType=VARCHAR}
+                 , T.TO_SITEID          = #{p.TO_SITEID, jdbcType=VARCHAR}
+                 , T.TO_SITEID_NM       = #{p.TO_SITEID_NM, jdbcType=VARCHAR}
+                 , T.TRANS_LINE         = #{p.TRANS_LINE, jdbcType=VARCHAR}
+                 , T.TRANS_AREA         = #{p.TRANS_AREA, jdbcType=VARCHAR}
+                 , T.TO_LOCATION_NM     = #{p.TO_LOCATION_NM, jdbcType=VARCHAR}
+                 , T.TRANS_QTY          = #{p.TRANS_QTY, jdbcType=NUMERIC}
+                 , T.TO_BIN             = #{p.TO_BIN, jdbcType=VARCHAR}
+                 , T.TO_BASKET          = #{p.TO_BASKET, jdbcType=VARCHAR}
+                 , T.TRANS_COST         = #{p.TRANS_COST, jdbcType=NUMERIC}
+                 , T.MAXREC_DT          = #{p.MAXREC_DT, jdbcType=VARCHAR}
+                 , T.REQNUM             = #{p.REQNUM, jdbcType=VARCHAR}
+                 , T.WONO               = #{p.WONO, jdbcType=VARCHAR}
+                 , T.TRANS_REQBY_NM     = #{p.TRANS_REQBY_NM, jdbcType=VARCHAR}
+                 , T.TRANS_REJT_REASON  = #{p.TRANS_REJT_REASON, jdbcType=VARCHAR}
+                 , T.TRANS_DT           = #{p.TRANS_DT, jdbcType=VARCHAR}
+                 , T.EXEC_TYPE_CD       = NVL(T.EXEC_TYPE_CD, #{p.EXEC_TYPE_CD, jdbcType=VARCHAR})
                  , T.ETL_DT              = SYSDATE
         WHEN NOT MATCHED THEN
             INSERT (
@@ -62,37 +62,37 @@
                  , WONO, TRANS_REQBY_NM, TRANS_REJT_REASON, TRANS_DT, EXEC_TYPE_CD
                  , CREATE_DT, ETL_DT
             ) VALUES (
-                   #{PARTREQ_OID, jdbcType=VARCHAR}
-                 , #{PROCESS_TYPE_CD, jdbcType=VARCHAR}
-                 , #{SN_TYPE, jdbcType=VARCHAR}
-                 , #{LOCATION, jdbcType=VARCHAR}
-                 , #{ITEMNUM, jdbcType=VARCHAR}
-                 , #{DESCRIPTION, jdbcType=VARCHAR}
-                 , #{STANDARD, jdbcType=VARCHAR}
-                 , #{CURBAL, jdbcType=NUMERIC}
-                 , #{REQUEST_CURBAL, jdbcType=NUMERIC}
-                 , #{LINE_INV, jdbcType=NUMERIC}
-                 , #{BINNUM, jdbcType=VARCHAR}
-                 , #{BASKET, jdbcType=VARCHAR}
-                 , #{LASTCODE, jdbcType=NUMERIC}
-                 , #{STATUS_NM, jdbcType=VARCHAR}
-                 , #{TRANS_REQ_DT, jdbcType=VARCHAR}
-                 , #{TO_SITEID, jdbcType=VARCHAR}
-                 , #{TO_SITEID_NM, jdbcType=VARCHAR}
-                 , #{TRANS_LINE, jdbcType=VARCHAR}
-                 , #{TRANS_AREA, jdbcType=VARCHAR}
-                 , #{TO_LOCATION_NM, jdbcType=VARCHAR}
-                 , #{TRANS_QTY, jdbcType=NUMERIC}
-                 , #{TO_BIN, jdbcType=VARCHAR}
-                 , #{TO_BASKET, jdbcType=VARCHAR}
-                 , #{TRANS_COST, jdbcType=NUMERIC}
-                 , #{MAXREC_DT, jdbcType=VARCHAR}
-                 , #{REQNUM, jdbcType=VARCHAR}
-                 , #{WONO, jdbcType=VARCHAR}
-                 , #{TRANS_REQBY_NM, jdbcType=VARCHAR}
-                 , #{TRANS_REJT_REASON, jdbcType=VARCHAR}
-                 , #{TRANS_DT, jdbcType=VARCHAR}
-                 , #{EXEC_TYPE_CD, jdbcType=VARCHAR}
+                   #{p.PARTREQ_OID, jdbcType=VARCHAR}
+                 , #{p.PROCESS_TYPE_CD, jdbcType=VARCHAR}
+                 , #{p.SN_TYPE, jdbcType=VARCHAR}
+                 , #{p.LOCATION, jdbcType=VARCHAR}
+                 , #{p.ITEMNUM, jdbcType=VARCHAR}
+                 , #{p.DESCRIPTION, jdbcType=VARCHAR}
+                 , #{p.STANDARD, jdbcType=VARCHAR}
+                 , #{p.CURBAL, jdbcType=NUMERIC}
+                 , #{p.REQUEST_CURBAL, jdbcType=NUMERIC}
+                 , #{p.LINE_INV, jdbcType=NUMERIC}
+                 , #{p.BINNUM, jdbcType=VARCHAR}
+                 , #{p.BASKET, jdbcType=VARCHAR}
+                 , #{p.LASTCODE, jdbcType=NUMERIC}
+                 , #{p.STATUS_NM, jdbcType=VARCHAR}
+                 , #{p.TRANS_REQ_DT, jdbcType=VARCHAR}
+                 , #{p.TO_SITEID, jdbcType=VARCHAR}
+                 , #{p.TO_SITEID_NM, jdbcType=VARCHAR}
+                 , #{p.TRANS_LINE, jdbcType=VARCHAR}
+                 , #{p.TRANS_AREA, jdbcType=VARCHAR}
+                 , #{p.TO_LOCATION_NM, jdbcType=VARCHAR}
+                 , #{p.TRANS_QTY, jdbcType=NUMERIC}
+                 , #{p.TO_BIN, jdbcType=VARCHAR}
+                 , #{p.TO_BASKET, jdbcType=VARCHAR}
+                 , #{p.TRANS_COST, jdbcType=NUMERIC}
+                 , #{p.MAXREC_DT, jdbcType=VARCHAR}
+                 , #{p.REQNUM, jdbcType=VARCHAR}
+                 , #{p.WONO, jdbcType=VARCHAR}
+                 , #{p.TRANS_REQBY_NM, jdbcType=VARCHAR}
+                 , #{p.TRANS_REJT_REASON, jdbcType=VARCHAR}
+                 , #{p.TRANS_DT, jdbcType=VARCHAR}
+                 , #{p.EXEC_TYPE_CD, jdbcType=VARCHAR}
                  , SYSDATE
                  , SYSDATE
             )
@@ -105,11 +105,11 @@
          ================================================================ -->
     <update id="mergeStockNewKeyOnly" parameterType="map">
         MERGE INTO STOCK_NEW_FCT T
-        USING (SELECT #{PARTREQ_OID, jdbcType=VARCHAR} AS PARTREQ_OID FROM DUAL) S
+        USING (SELECT #{p.PARTREQ_OID, jdbcType=VARCHAR} AS PARTREQ_OID FROM DUAL) S
            ON (T.PARTREQ_OID = S.PARTREQ_OID)
         WHEN NOT MATCHED THEN
             INSERT (PARTREQ_OID, PROCESS_TYPE_CD, CREATE_DT, ETL_DT)
-            VALUES (#{PARTREQ_OID, jdbcType=VARCHAR}, #{PROCESS_TYPE_CD, jdbcType=VARCHAR}, SYSDATE, SYSDATE)
+            VALUES (#{p.PARTREQ_OID, jdbcType=VARCHAR}, #{p.PROCESS_TYPE_CD, jdbcType=VARCHAR}, SYSDATE, SYSDATE)
     </update>
 
     <!--
@@ -117,33 +117,33 @@
     -->
     <update id="mergeStockRestore" parameterType="map">
         MERGE INTO STOCK_RESTORE_FCT T
-        USING (SELECT #{FOLLOWUP_ID, jdbcType=VARCHAR} AS FOLLOWUP_ID FROM DUAL) S
+        USING (SELECT #{p.FOLLOWUP_ID, jdbcType=VARCHAR} AS FOLLOWUP_ID FROM DUAL) S
            ON (T.FOLLOWUP_ID = S.FOLLOWUP_ID)
         WHEN MATCHED THEN
             UPDATE SET
-                   T.PROCESS_ID     = #{PROCESS_ID, jdbcType=VARCHAR}
-                 , T.PARTREQ_OID    = #{PARTREQ_OID, jdbcType=VARCHAR}
-                 , T.TRANS_QTY      = #{TRANS_QTY, jdbcType=NUMERIC}
-                 , T.TO_BIN         = #{TO_BIN, jdbcType=VARCHAR}
-                 , T.TO_BASKET      = #{TO_BASKET, jdbcType=VARCHAR}
-                 , T.TRANS_COST     = #{TRANS_COST, jdbcType=NUMERIC}
-                 , T.TO_SITEID      = #{TO_SITEID, jdbcType=VARCHAR}
-                 , T.TRANS_REQBY_NM = #{TRANS_REQBY_NM, jdbcType=VARCHAR}
+                   T.PROCESS_ID     = #{p.PROCESS_ID, jdbcType=VARCHAR}
+                 , T.PARTREQ_OID    = #{p.PARTREQ_OID, jdbcType=VARCHAR}
+                 , T.TRANS_QTY      = #{p.TRANS_QTY, jdbcType=NUMERIC}
+                 , T.TO_BIN         = #{p.TO_BIN, jdbcType=VARCHAR}
+                 , T.TO_BASKET      = #{p.TO_BASKET, jdbcType=VARCHAR}
+                 , T.TRANS_COST     = #{p.TRANS_COST, jdbcType=NUMERIC}
+                 , T.TO_SITEID      = #{p.TO_SITEID, jdbcType=VARCHAR}
+                 , T.TRANS_REQBY_NM = #{p.TRANS_REQBY_NM, jdbcType=VARCHAR}
                  , T.ETL_DT         = SYSDATE
         WHEN NOT MATCHED THEN
             INSERT (
                    FOLLOWUP_ID, PROCESS_ID, PARTREQ_OID, TRANS_QTY, TO_BIN, TO_BASKET
                  , TRANS_COST, TO_SITEID, TRANS_REQBY_NM, CREATE_DT, ETL_DT
             ) VALUES (
-                   #{FOLLOWUP_ID, jdbcType=VARCHAR}
-                 , #{PROCESS_ID, jdbcType=VARCHAR}
-                 , #{PARTREQ_OID, jdbcType=VARCHAR}
-                 , #{TRANS_QTY, jdbcType=NUMERIC}
-                 , #{TO_BIN, jdbcType=VARCHAR}
-                 , #{TO_BASKET, jdbcType=VARCHAR}
-                 , #{TRANS_COST, jdbcType=NUMERIC}
-                 , #{TO_SITEID, jdbcType=VARCHAR}
-                 , #{TRANS_REQBY_NM, jdbcType=VARCHAR}
+                   #{p.FOLLOWUP_ID, jdbcType=VARCHAR}
+                 , #{p.PROCESS_ID, jdbcType=VARCHAR}
+                 , #{p.PARTREQ_OID, jdbcType=VARCHAR}
+                 , #{p.TRANS_QTY, jdbcType=NUMERIC}
+                 , #{p.TO_BIN, jdbcType=VARCHAR}
+                 , #{p.TO_BASKET, jdbcType=VARCHAR}
+                 , #{p.TRANS_COST, jdbcType=NUMERIC}
+                 , #{p.TO_SITEID, jdbcType=VARCHAR}
+                 , #{p.TRANS_REQBY_NM, jdbcType=VARCHAR}
                  , SYSDATE
                  , SYSDATE
             )
@@ -156,7 +156,7 @@
         ===================================================================== -->
     <update id="insertLockIfMissing" parameterType="map">
         MERGE INTO STOCK_AGENT_LOCK T
-        USING (SELECT #{LOCK_NM, jdbcType=VARCHAR} AS LOCK_NM FROM DUAL) S
+        USING (SELECT #{p.LOCK_NM, jdbcType=VARCHAR} AS LOCK_NM FROM DUAL) S
            ON (T.LOCK_NM = S.LOCK_NM)
         WHEN NOT MATCHED THEN
             INSERT (LOCK_NM) VALUES (S.LOCK_NM)
@@ -164,20 +164,20 @@
 
     <update id="acquireLock" parameterType="map">
         UPDATE STOCK_AGENT_LOCK
-           SET RUN_TOKEN    = #{RUN_TOKEN, jdbcType=VARCHAR}
-             , EXEC_TYPE_CD = #{EXEC_TYPE_CD, jdbcType=VARCHAR}
-             , OWNER_NM     = #{OWNER_NM, jdbcType=VARCHAR}
+           SET RUN_TOKEN    = #{p.RUN_TOKEN, jdbcType=VARCHAR}
+             , EXEC_TYPE_CD = #{p.EXEC_TYPE_CD, jdbcType=VARCHAR}
+             , OWNER_NM     = #{p.OWNER_NM, jdbcType=VARCHAR}
              , START_DT     = SYSDATE
-             , EXPIRE_DT    = SYSDATE + (#{EXPIRE_MIN, jdbcType=NUMERIC} / 1440)
-         WHERE LOCK_NM = #{LOCK_NM, jdbcType=VARCHAR}
+             , EXPIRE_DT    = SYSDATE + (#{p.EXPIRE_MIN, jdbcType=NUMERIC} / 1440)
+         WHERE LOCK_NM = #{p.LOCK_NM, jdbcType=VARCHAR}
            AND (RUN_TOKEN IS NULL OR EXPIRE_DT &lt; SYSDATE)
     </update>
 
     <update id="renewLock" parameterType="map">
         UPDATE STOCK_AGENT_LOCK
-           SET EXPIRE_DT = SYSDATE + (#{EXPIRE_MIN, jdbcType=NUMERIC} / 1440)
-         WHERE LOCK_NM   = #{LOCK_NM, jdbcType=VARCHAR}
-           AND RUN_TOKEN = #{RUN_TOKEN, jdbcType=VARCHAR}
+           SET EXPIRE_DT = SYSDATE + (#{p.EXPIRE_MIN, jdbcType=NUMERIC} / 1440)
+         WHERE LOCK_NM   = #{p.LOCK_NM, jdbcType=VARCHAR}
+           AND RUN_TOKEN = #{p.RUN_TOKEN, jdbcType=VARCHAR}
     </update>
 
     <update id="releaseLock" parameterType="map">
@@ -187,8 +187,8 @@
              , OWNER_NM     = NULL
              , START_DT     = NULL
              , EXPIRE_DT    = NULL
-         WHERE LOCK_NM   = #{LOCK_NM, jdbcType=VARCHAR}
-           AND RUN_TOKEN = #{RUN_TOKEN, jdbcType=VARCHAR}
+         WHERE LOCK_NM   = #{p.LOCK_NM, jdbcType=VARCHAR}
+           AND RUN_TOKEN = #{p.RUN_TOKEN, jdbcType=VARCHAR}
     </update>
 
     <select id="selectLock" parameterType="map" resultType="map">
@@ -198,7 +198,18 @@
              , TO_CHAR(START_DT, 'YYYY-MM-DD HH24:MI:SS')  AS START_DT
              , TO_CHAR(EXPIRE_DT, 'YYYY-MM-DD HH24:MI:SS') AS EXPIRE_DT
           FROM STOCK_AGENT_LOCK
-         WHERE LOCK_NM = #{LOCK_NM, jdbcType=VARCHAR}
+         WHERE LOCK_NM = #{p.LOCK_NM, jdbcType=VARCHAR}
+    </select>
+
+    <!-- IF-1 수신 후 기접수 검증 : 같은 groupKey(REQNUM, WONO, ITEMNUM, TO_SITEID) 이면서 PARTREQ_OID 가 다른 행 건수 -->
+    <select id="countReceivedByGroupKey" parameterType="map" resultType="int">
+        SELECT COUNT(*)
+          FROM STOCK_NEW_FCT
+         WHERE REQNUM      = #{p.REQNUM, jdbcType=VARCHAR}
+           AND WONO        = #{p.WONO, jdbcType=VARCHAR}
+           AND ITEMNUM     = #{p.ITEMNUM, jdbcType=VARCHAR}
+           AND TO_SITEID   = #{p.TO_SITEID, jdbcType=VARCHAR}
+           AND PARTREQ_OID &lt;> #{p.PARTREQ_OID, jdbcType=VARCHAR}
     </select>
 
     <!-- 원이체 STOCK_NEW_FCT 행 : IF-04 To Bin 원복 요청 구성용 -->
@@ -213,7 +224,7 @@
              , TRANS_COST
              , TRANS_REQBY_NM
           FROM STOCK_NEW_FCT
-         WHERE PARTREQ_OID = #{PARTREQ_OID}
+         WHERE PARTREQ_OID = #{p.PARTREQ_OID}
     </select>
 
     <!-- ================================================================
@@ -242,18 +253,18 @@
              , CREATE_DT
              , ETL_DT
         ) VALUES (
-               #{FOLLOWUP_ID,          jdbcType=VARCHAR}
-             , #{PARTREQ_OID,          jdbcType=VARCHAR}
-             , #{PROCESS_TYPE_CD,      jdbcType=VARCHAR}
-             , #{DELIVERYYN,           jdbcType=VARCHAR}
-             , #{YE_REQQTY,            jdbcType=NUMERIC}
-             , #{YE_DELIVERYQTY,       jdbcType=NUMERIC}
-             , #{YE_RTNQTY,            jdbcType=NUMERIC}
-             , #{TRANS_COMP_DT,        jdbcType=VARCHAR}
-             , #{YE_DELIVERY_DT,       jdbcType=VARCHAR}
-             , #{YE_RTNREJDESC,        jdbcType=VARCHAR}
-             , #{YE_RTNDESCRIPTION,    jdbcType=VARCHAR}
-             , #{EXCESSIVE_ASK_REASON, jdbcType=VARCHAR}
+               #{p.FOLLOWUP_ID,          jdbcType=VARCHAR}
+             , #{p.PARTREQ_OID,          jdbcType=VARCHAR}
+             , #{p.PROCESS_TYPE_CD,      jdbcType=VARCHAR}
+             , #{p.DELIVERYYN,           jdbcType=VARCHAR}
+             , #{p.YE_REQQTY,            jdbcType=NUMERIC}
+             , #{p.YE_DELIVERYQTY,       jdbcType=NUMERIC}
+             , #{p.YE_RTNQTY,            jdbcType=NUMERIC}
+             , #{p.TRANS_COMP_DT,        jdbcType=VARCHAR}
+             , #{p.YE_DELIVERY_DT,       jdbcType=VARCHAR}
+             , #{p.YE_RTNREJDESC,        jdbcType=VARCHAR}
+             , #{p.YE_RTNDESCRIPTION,    jdbcType=VARCHAR}
+             , #{p.EXCESSIVE_ASK_REASON, jdbcType=VARCHAR}
              , SYSDATE
              , SYSDATE
         )
@@ -262,12 +273,12 @@
     <!-- INTAKE 실패 이력용 : 키 컬럼만으로 STOCK_FU_FCT 행 생성 (이미 있으면 변경 없음) -->
     <update id="mergeStockFuKeyOnly" parameterType="map">
         MERGE INTO STOCK_FU_FCT T
-        USING (SELECT #{FOLLOWUP_ID, jdbcType=VARCHAR} AS FOLLOWUP_ID FROM DUAL) S
+        USING (SELECT #{p.FOLLOWUP_ID, jdbcType=VARCHAR} AS FOLLOWUP_ID FROM DUAL) S
            ON (T.FOLLOWUP_ID = S.FOLLOWUP_ID)
         WHEN NOT MATCHED THEN
             INSERT (FOLLOWUP_ID, PARTREQ_OID, PROCESS_TYPE_CD, CREATE_DT, ETL_DT)
-            VALUES (#{FOLLOWUP_ID, jdbcType=VARCHAR}, #{PARTREQ_OID, jdbcType=VARCHAR},
-                    #{PROCESS_TYPE_CD, jdbcType=VARCHAR}, SYSDATE, SYSDATE)
+            VALUES (#{p.FOLLOWUP_ID, jdbcType=VARCHAR}, #{p.PARTREQ_OID, jdbcType=VARCHAR},
+                    #{p.PROCESS_TYPE_CD, jdbcType=VARCHAR}, SYSDATE, SYSDATE)
     </update>
 
     <!-- ================================================================
@@ -283,10 +294,10 @@
              , CREATE_DT
              , ETL_DT
         ) VALUES (
-               #{PROCESS_ID,      jdbcType=VARCHAR}
-             , #{PARTREQ_OID,     jdbcType=VARCHAR}
-             , #{FOLLOWUP_ID,     jdbcType=VARCHAR}
-             , #{PROCESS_TYPE_CD, jdbcType=VARCHAR}
+               #{p.PROCESS_ID,      jdbcType=VARCHAR}
+             , #{p.PARTREQ_OID,     jdbcType=VARCHAR}
+             , #{p.FOLLOWUP_ID,     jdbcType=VARCHAR}
+             , #{p.PROCESS_TYPE_CD, jdbcType=VARCHAR}
              , SYSDATE
              , SYSDATE
         )
@@ -295,18 +306,18 @@
     <!-- ERP 변환 데이터 갱신 (ERP_MAPPING) -->
     <update id="updateStockMapped" parameterType="map">
         UPDATE STOCK_MAPPED_FCT
-           SET PI_FWER           = #{PI_FWER,           jdbcType=VARCHAR}
-             , PI_FLGO           = #{PI_FLGO,           jdbcType=VARCHAR}
-             , PI_TWER           = #{PI_TWER,           jdbcType=VARCHAR}
-             , PI_TLGO           = #{PI_TLGO,           jdbcType=VARCHAR}
-             , PI_MATNR          = #{PI_MATNR,          jdbcType=VARCHAR}
-             , PI_MENGE          = #{PI_MENGE,          jdbcType=NUMERIC}
-             , PI_BWTAR          = #{PI_BWTAR,          jdbcType=VARCHAR}
-             , PI_EKGRP          = #{PI_EKGRP,          jdbcType=VARCHAR}
-             , PI_EKORG          = #{PI_EKORG,          jdbcType=VARCHAR}
-             , PI_ZZPURCHASER_ID = #{PI_ZZPURCHASER_ID, jdbcType=VARCHAR}
+           SET PI_FWER           = #{p.PI_FWER,           jdbcType=VARCHAR}
+             , PI_FLGO           = #{p.PI_FLGO,           jdbcType=VARCHAR}
+             , PI_TWER           = #{p.PI_TWER,           jdbcType=VARCHAR}
+             , PI_TLGO           = #{p.PI_TLGO,           jdbcType=VARCHAR}
+             , PI_MATNR          = #{p.PI_MATNR,          jdbcType=VARCHAR}
+             , PI_MENGE          = #{p.PI_MENGE,          jdbcType=NUMERIC}
+             , PI_BWTAR          = #{p.PI_BWTAR,          jdbcType=VARCHAR}
+             , PI_EKGRP          = #{p.PI_EKGRP,          jdbcType=VARCHAR}
+             , PI_EKORG          = #{p.PI_EKORG,          jdbcType=VARCHAR}
+             , PI_ZZPURCHASER_ID = #{p.PI_ZZPURCHASER_ID, jdbcType=VARCHAR}
              , ETL_DT            = SYSDATE
-         WHERE PROCESS_ID = #{PROCESS_ID}
+         WHERE PROCESS_ID = #{p.PROCESS_ID}
     </update>
 
     <select id="selectStockMappedByProcessId" parameterType="map" resultType="map">
@@ -325,14 +336,14 @@
              , PI_EKORG
              , PI_ZZPURCHASER_ID
           FROM STOCK_MAPPED_FCT
-         WHERE PROCESS_ID = #{PROCESS_ID}
+         WHERE PROCESS_ID = #{p.PROCESS_ID}
     </select>
 
     <!-- ================================================================
          STOCK_PROCESS_FCT : 상태 이력
          ================================================================ -->
     <insert id="insertStockProcess" parameterType="map">
-        <selectKey keyProperty="LOG_ID" resultType="long" order="BEFORE">
+        <selectKey keyProperty="p.LOG_ID" resultType="long" order="BEFORE">
             SELECT SEQ_STOCK_PROCESS_LOG.NEXTVAL FROM DUAL
         </selectKey>
         INSERT INTO STOCK_PROCESS_FCT (
@@ -350,36 +361,36 @@
              , CREATE_DT
              , ETL_DT
         ) VALUES (
-               #{LOG_ID}
-             , #{PROCESS_ID,          jdbcType=VARCHAR}
-             , #{PARTREQ_OID,         jdbcType=VARCHAR}
-             , #{FOLLOWUP_ID,         jdbcType=VARCHAR}
-             , #{PROCESS_TYPE_CD,     jdbcType=VARCHAR}
-             , #{STEP_CD,             jdbcType=VARCHAR}
-             , #{STATUS_CD,           jdbcType=VARCHAR}
-             , #{RESULT_CD,           jdbcType=VARCHAR}
-             , #{RESULT_MSG,          jdbcType=VARCHAR}
-             , #{AGENT_REJT_REASON,   jdbcType=VARCHAR}
-             , #{AGENT_ERR_CD,        jdbcType=VARCHAR}
+               #{p.LOG_ID}
+             , #{p.PROCESS_ID,          jdbcType=VARCHAR}
+             , #{p.PARTREQ_OID,         jdbcType=VARCHAR}
+             , #{p.FOLLOWUP_ID,         jdbcType=VARCHAR}
+             , #{p.PROCESS_TYPE_CD,     jdbcType=VARCHAR}
+             , #{p.STEP_CD,             jdbcType=VARCHAR}
+             , #{p.STATUS_CD,           jdbcType=VARCHAR}
+             , #{p.RESULT_CD,           jdbcType=VARCHAR}
+             , #{p.RESULT_MSG,          jdbcType=VARCHAR}
+             , #{p.AGENT_REJT_REASON,   jdbcType=VARCHAR}
+             , #{p.AGENT_ERR_CD,        jdbcType=VARCHAR}
              , SYSDATE
              , SYSDATE
         )
     </insert>
 
     <select id="selectStockProcessStep" parameterType="long" resultType="string">
-        SELECT STEP_CD FROM STOCK_PROCESS_FCT WHERE LOG_ID = #{value}
+        SELECT STEP_CD FROM STOCK_PROCESS_FCT WHERE LOG_ID = #{p}
     </select>
 
     <update id="updateStockProcess" parameterType="map">
         UPDATE STOCK_PROCESS_FCT
-           SET STATUS_CD       = #{STATUS_CD,       jdbcType=VARCHAR}
-             , RESULT_CD       = #{RESULT_CD,       jdbcType=VARCHAR}
-             , RESULT_MSG      = #{RESULT_MSG,      jdbcType=VARCHAR}
-             , AGENT_REJT_REASON = NVL(#{AGENT_REJT_REASON, jdbcType=VARCHAR}, AGENT_REJT_REASON)
-             , AGENT_ERR_CD      = CASE WHEN #{STATUS_CD, jdbcType=VARCHAR} = 'REJECTED' THEN NULL   -- 반려로 바뀌면 오류 코드는 비운다
-                                        ELSE NVL(#{AGENT_ERR_CD, jdbcType=VARCHAR}, AGENT_ERR_CD) END
+           SET STATUS_CD       = #{p.STATUS_CD,       jdbcType=VARCHAR}
+             , RESULT_CD       = #{p.RESULT_CD,       jdbcType=VARCHAR}
+             , RESULT_MSG      = #{p.RESULT_MSG,      jdbcType=VARCHAR}
+             , AGENT_REJT_REASON = NVL(#{p.AGENT_REJT_REASON, jdbcType=VARCHAR}, AGENT_REJT_REASON)
+             , AGENT_ERR_CD      = CASE WHEN #{p.STATUS_CD, jdbcType=VARCHAR} = 'REJECTED' THEN NULL   -- 반려로 바뀌면 오류 코드는 비운다
+                                        ELSE NVL(#{p.AGENT_ERR_CD, jdbcType=VARCHAR}, AGENT_ERR_CD) END
              , ETL_DT          = SYSDATE
-         WHERE LOG_ID = #{LOG_ID}
+         WHERE LOG_ID = #{p.LOG_ID}
     </update>
 
     <!--
@@ -409,9 +420,16 @@
                             THEN 1 ELSE 0 END), 0)                                  AS REJECTED_CNT
              , NVL(SUM(CASE WHEN STATUS_CD = 'ERROR_CONFIRMED'
                             THEN 1 ELSE 0 END), 0)                                  AS CONFIRMED_CNT
+             , NVL(SUM(CASE WHEN STATUS_CD IN ('ERROR', 'UNKNOWN', 'ERROR_CONFIRMED')
+                            THEN 1 ELSE 0 END), 0)                                  AS ERROR_CNT
+             , NVL(SUM(CASE WHEN STATUS_CD = 'PENDING'
+                            THEN 1 ELSE 0 END), 0)                                  AS PENDING_CNT
+             , MAX(CASE WHEN STATUS_CD = 'PENDING' THEN PROCESS_ID END)             AS PENDING_PROCESS_ID
+             , MAX(CASE WHEN STATUS_CD = 'PENDING' THEN LOG_ID END)                 AS PENDING_LOG_ID
+             , COUNT(*)                                                             AS TOTAL_CNT
           FROM STOCK_PROCESS_FCT
-         WHERE PARTREQ_OID     = #{PARTREQ_OID}
-           AND PROCESS_TYPE_CD = #{PROCESS_TYPE_CD}
+         WHERE PARTREQ_OID     = #{p.PARTREQ_OID}
+           AND PROCESS_TYPE_CD = #{p.PROCESS_TYPE_CD}
     </select>
 
     <!--
@@ -420,9 +438,9 @@
     <select id="countStepFailures" parameterType="map" resultType="int">
         SELECT COUNT(*)
           FROM STOCK_PROCESS_FCT
-         WHERE PARTREQ_OID     = #{PARTREQ_OID}
-           AND PROCESS_TYPE_CD = #{PROCESS_TYPE_CD}
-           AND STEP_CD         = #{STEP_CD}
+         WHERE PARTREQ_OID     = #{p.PARTREQ_OID}
+           AND PROCESS_TYPE_CD = #{p.PROCESS_TYPE_CD}
+           AND STEP_CD         = #{p.STEP_CD}
            AND STATUS_CD IN ('ERROR', 'UNKNOWN', 'ERROR_CONFIRMED')
     </select>
 
@@ -442,8 +460,8 @@
                          WHERE R.PROCESS_ID = P.PROCESS_ID
                            AND R.STATUS_CD  = 'REJECTED')                           AS AGENT_REJT_REASON
                   FROM STOCK_PROCESS_FCT P
-                 WHERE PARTREQ_OID     = #{PARTREQ_OID}
-                   AND PROCESS_TYPE_CD = #{PROCESS_TYPE_CD}
+                 WHERE PARTREQ_OID     = #{p.PARTREQ_OID}
+                   AND PROCESS_TYPE_CD = #{p.PROCESS_TYPE_CD}
                    AND (STEP_CD = 'ERP_TRANSFER'
                         OR (STEP_CD = 'GEMS_REJECT' AND PROCESS_TYPE_CD = 'NEW_TRANSFER'))
                    AND STATUS_CD IN ('ERROR', 'UNKNOWN')
@@ -471,7 +489,7 @@
           FROM STOCK_MAPPED_FCT M
          WHERE M.PROCESS_ID = (SELECT MAX(P.PROCESS_ID)
                                  FROM STOCK_PROCESS_FCT P
-                                WHERE P.PARTREQ_OID     = #{PARTREQ_OID}
+                                WHERE P.PARTREQ_OID     = #{p.PARTREQ_OID}
                                   AND P.PROCESS_TYPE_CD = 'NEW_TRANSFER'
                                   AND P.STEP_CD         = 'ERP_TRANSFER'
                                   AND P.STATUS_CD       = 'SUCCESS')
@@ -549,14 +567,14 @@
         SELECT DISTINCT ERP_PLANT
              , ERP_SL
           FROM STOCK_CODE_MAP_MST
-         WHERE GEMS_LOCATION = #{GEMS_LOCATION}
+         WHERE GEMS_LOCATION = #{p.GEMS_LOCATION}
     </select>
 
     <!-- STOCK_NEW_FCT.LOCATION(GEMS_LOCATION)과 매핑되는 To 사업장 코드 : STOCK_RESTORE_FCT.TO_SITEID -->
     <select id="selectToSiteidByLocation" parameterType="map" resultType="map">
         SELECT DISTINCT GEMS_TO_SITEID
           FROM STOCK_CODE_MAP_MST
-         WHERE GEMS_LOCATION = #{GEMS_LOCATION}
+         WHERE GEMS_LOCATION = #{p.GEMS_LOCATION}
     </select>
 
     <!-- To 사업장 코드(GEMS_TO_SITEID)로 ERP 창고/사업장 조회 : PI_TWER(ERP_PLANT), PI_TLGO(ERP_SL) -->
@@ -564,14 +582,14 @@
         SELECT DISTINCT ERP_PLANT
              , ERP_SL
           FROM STOCK_CODE_MAP_MST
-         WHERE GEMS_TO_SITEID = #{GEMS_TO_SITEID}
+         WHERE GEMS_TO_SITEID = #{p.GEMS_TO_SITEID}
     </select>
 
     <select id="selectMessage" parameterType="map" resultType="string">
         SELECT MSG_TEXT
           FROM STOCK_MSG_MAP_MST
-         WHERE MSG_TYPE_CD = #{MSG_TYPE_CD}
-           AND MSG_CD      = #{MSG_CD}
+         WHERE MSG_TYPE_CD = #{p.MSG_TYPE_CD}
+           AND MSG_CD      = #{p.MSG_CD}
     </select>
 
 </mapper>

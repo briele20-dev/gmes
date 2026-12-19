@@ -226,7 +226,7 @@ public class TransferFollowUpService {
         Long logId = step.insertLog(ctx, STEP_ORIGINAL_TRANSFER_CHECK, STATUS_IN_PROGRESS, null, null, null);
         Map<String, Object> original = repository.selectOriginalTransfer(oid);
         if (original == null) {
-            String reason = step.message(MSG_CD_ORIGINAL_TRANSFER_CHECK, DEFAULT_MSG_ORIGINAL_TRANSFER_CHECK);
+            String reason = step.message(MSG_TYPE_REJECT, MSG_CD_ORIGINAL_TRANSFER_CHECK, DEFAULT_MSG_ORIGINAL_TRANSFER_CHECK);
             step.updateLog(ctx, logId, STATUS_REJECTED, null, "ERP 이체 성공한 신규이체(NEW_TRANSFER) 이력 없음 (" + reason + ")", reason);
             return step.rejectOrRecord(ctx, reason);   // 후속 건 : EMS 전송 안 함, 이력에만 저장
         }
@@ -240,7 +240,7 @@ public class TransferFollowUpService {
             repository.updateMapped(reverse);
         } catch (RuntimeException e) {
             LOG.error("[FOLLOW-UP] 역이체 변환 실패 PARTREQ_OID={}", oid, e);
-            String reason = step.message(MSG_CD_MAPPING_FAIL, DEFAULT_MSG_MAPPING_FAIL);
+            String reason = step.message(MSG_TYPE_REJECT, MSG_CD_MAPPING_FAIL, DEFAULT_MSG_MAPPING_FAIL);
             step.updateLog(ctx, logId, STATUS_REJECTED, null, e.getMessage(), reason);
             return step.rejectOrRecord(ctx, reason);   // 후속 건 : EMS 전송 안 함, 이력에만 저장
         }

@@ -99,6 +99,21 @@ public class TransferRepository {
         return upperKeys(sqlSession.<Map<String, Object>>selectOne(NS + "selectLock", param));
     }
 
+    /**
+     * 기접수 여부 : STOCK_NEW_FCT 에 같은 groupKey(REQNUM, WONO, ITEMNUM, TO_SITEID)이면서
+     * PARTREQ_OID 가 다른 행의 건수. (같은 PARTREQ_OID 는 재시도/중복 판단이 따로 처리하므로 세지 않는다)
+     */
+    public int countReceivedByGroupKey(String reqnum, String wono, String itemnum, String toSiteid, String partreqOid) {
+        Map<String, Object> param = new HashMap<String, Object>();
+        param.put(TransferConst.REQNUM, reqnum);
+        param.put(TransferConst.WONO, wono);
+        param.put(TransferConst.ITEMNUM, itemnum);
+        param.put(TransferConst.TO_SITEID, toSiteid);
+        param.put(TransferConst.PARTREQ_OID, partreqOid);
+        Integer cnt = sqlSession.selectOne(NS + "countReceivedByGroupKey", param);
+        return cnt == null ? 0 : cnt.intValue();
+    }
+
     /** 신규 팩트 적재 (기존 건이면 최신 EMS 값으로 갱신) */
     public int mergeNew(Map<String, Object> newRow) {
         return sqlSession.update(NS + "mergeStockNew", newRow);

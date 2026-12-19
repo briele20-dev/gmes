@@ -378,7 +378,7 @@ public class TransferStepSupport {
         }
 
         String resultMsg = str(stepResult.get(RESULT_MSG));
-        String reason = isBlank(resultMsg) ? message(msgCd, defaultMsg) : resultMsg;
+        String reason = isBlank(resultMsg) ? message(MSG_TYPE_REJECT, msgCd, defaultMsg) : resultMsg;
 
         // 실패한 단계 이력을 REJECTED 로 바꾸고 반려사유 저장 (응답코드/메시지는 그대로)
         Object logId = stepResult.get(LOG_ID);
@@ -397,13 +397,13 @@ public class TransferStepSupport {
         return OUT_REJECT;
     }
 
-    /** STOCK_MSG_MAP_MST 반려 메시지 문구 (없거나 조회 실패면 기본 문구) */
-    public String message(String msgCd, String defaultText) {
+    /** STOCK_MSG_MAP_MST 메시지 문구 (MSG_TYPE_CD 지정. 없거나 조회 실패면 기본 문구) */
+    public String message(String msgTypeCd, String msgCd, String defaultText) {
         try {
-            String text = repository.selectMessage(MSG_TYPE_REJECT, msgCd);
+            String text = repository.selectMessage(msgTypeCd, msgCd);
             return isBlank(text) ? defaultText : text;
         } catch (RuntimeException e) {
-            LOG.warn("[TRANSFER] 메시지 마스터 조회 실패 MSG_CD={}", msgCd, e);
+            LOG.warn("[TRANSFER] 메시지 마스터 조회 실패 MSG_TYPE_CD={}, MSG_CD={}", msgTypeCd, msgCd, e);
             return defaultText;
         }
     }

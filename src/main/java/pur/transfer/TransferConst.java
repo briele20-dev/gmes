@@ -156,6 +156,7 @@ public final class TransferConst {
     public static final String STEP_GEMS_REJECT             = "GEMS_REJECT";             // EMS 반려
 
     /* ----- STATUS_CD 처리상태 ----- */
+    public static final String STATUS_PENDING    = "PENDING";     // 처리 대기 (챗봇 수신 후 아직 이체 처리 전)
     public static final String STATUS_IN_PROGRESS = "IN_PROGRESS"; // 처리중
     public static final String STATUS_SUCCESS     = "SUCCESS";     // 성공
     public static final String STATUS_REJECTED    = "REJECTED";    // 반려
@@ -171,6 +172,8 @@ public final class TransferConst {
     public static final String OUT_DUPLICATE = "DUPLICATE";
     public static final String OUT_HOLD      = "HOLD";      // ERP 결과 미확인 이력 -> 보류
     public static final String OUT_SKIP      = "SKIP";      // 처리 대상 아님
+    public static final String EXCLUDED_IN_LIST   = "EXCLUDED_IN_LIST";   // IF-1 수신 목록 내 중복으로 제외한 건수
+    public static final String EXCLUDED_RECEIVED  = "EXCLUDED_RECEIVED";  // 이미 접수(STOCK_NEW_FCT)된 건으로 제외한 건수
     public static final String OUT_ERROR     = "ERROR";
     public static final String OUT_UNKNOWN   = "UNKNOWN";
     public static final String OUT_CONFIRMED = "ERROR_CONFIRMED"; // 재시도 초과로 최종 오류 확정
@@ -190,6 +193,27 @@ public final class TransferConst {
 
     /* ----- STOCK_MSG_MAP_MST 반려 메시지 (마스터에 없으면 기본 문구 사용) ----- */
     public static final String MSG_TYPE_REJECT    = "REJECT";
+    public static final String MSG_TYPE_MANUAL    = "MANUAL";  // 챗봇 즉시 실행 안내 문구 (MSG_CD = 건별 결과 코드)
+
+    /* ----- 챗봇 이체요청 API (TransferManualService) ----- */
+    public static final String MODE_RECEIVE       = "RECEIVE";   // 수신 : partreq_oids 없음
+    public static final String MODE_EXECUTE       = "EXECUTE";   // 실행 : partreq_oids 있음
+    public static final String API_SUCCESS        = "SUCCESS";   // 전부 성공/실행
+    public static final String API_PARTIAL        = "PARTIAL";   // 일부 실행
+    public static final String API_FAIL           = "FAIL";      // 전부 미실행/실패
+    public static final String ITEM_EXECUTED        = "EXECUTED";         // 실행 시작
+    public static final String ITEM_ALREADY_RUNNING = "ALREADY_RUNNING";  // 처리중
+    public static final String ITEM_COMPLETED       = "COMPLETED";        // 처리 완료
+    public static final String ITEM_REJECTED        = "REJECTED";         // 반려 처리됨
+    public static final String ITEM_ERROR           = "ERROR";            // 처리 중 오류
+    public static final String ITEM_NOT_FOUND       = "NOT_FOUND";        // 이체요청 건을 찾을 수 없음
+    public static final String SKIPPED_PENDING      = "SKIPPED_PENDING";  // 실행 요청하지 않은 건 (PENDING 은 다음 배치에서 처리)
+    public static final String DEFAULT_MSG_ITEM_EXECUTED        = "실행 시작";
+    public static final String DEFAULT_MSG_ITEM_ALREADY_RUNNING = "해당 이체요청 건은 현재 Agent에서 처리 중인 건으로, 즉시 실행이 불가합니다.";
+    public static final String DEFAULT_MSG_ITEM_COMPLETED       = "해당 이체요청 건은 이미 처리가 완료된 건으로, 즉시 실행이 불가합니다.";
+    public static final String DEFAULT_MSG_ITEM_REJECTED        = "해당 이체요청 건은 반려 처리된 건으로, 즉시 실행이 불가합니다.";
+    public static final String DEFAULT_MSG_ITEM_ERROR     = "해당 이체요청 건은 처리 중 오류가 발생한 건으로, 즉시 실행이 불가합니다.";
+    public static final String DEFAULT_MSG_ITEM_NOT_FOUND       = "해당 이체요청 건을 찾을 수 없습니다.";
     public static final String MSG_TYPE_ERROR     = "ERROR";   // 기술 오류 안내 문구 (MSG_CD = ERROR / ERROR_CONFIRMED)
     public static final String MSG_CD_ERROR            = "ERROR";            // ERROR, UNKNOWN 이력의 AGENT_REJT_REASON 문구
     public static final String MSG_CD_ERROR_CONFIRMED  = "ERROR_CONFIRMED";  // 재시도 초과 최종 오류 확정 이력의 문구
