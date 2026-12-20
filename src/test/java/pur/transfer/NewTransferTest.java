@@ -1,0 +1,266 @@
+package pur.transfer;
+
+import java.util.Map;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static pur.transfer.FakeIfServer.*;
+
+/** 신규이체 runTransferProcess */
+class NewTransferTest extends AbstractTransferTest {
+
+    private static final String NEW = "NEW_TRANSFER";
+
+    @Test
+    @DisplayName("TEST_STOCK_NEW_FCT_EMS.sql 테스트 데이터가 설명대로 처리된다")
+    void testScriptData() throws Exception {
+        runScript("db/TEST_STOCK_NEW_FCT_EMS.sql");
+        ReflectionTestUtils.setField(transferService, "requestListSource", "DB");
+
+        Map<String, Object> s = runTransfer();
+
+        assertThat(s).containsEntry("RESULT", "DONE").containsEntry("TOTAL", 7)
+                .containsEntry("EXCLUDED_IN_LIST", 1)   // TEST-006
+                .containsEntry("FULL", 1)               // TEST-001
+                .containsEntry("REJECT", 3)             // TEST-002, 003, 005
+                .containsEntry("SKIP", 2)               // TEST-004 기반려, TEST-001 중복 행
+                .containsEntry("ERROR", 0);
+        assertThat(IF.requests(ERP)).hasSize(1);
+        assertThat(IF.requests(REJECT)).extracting(r -> r.get("PARTREQ_OID"))
+                .containsExactly("TEST-002", "TEST-003", "TEST-005");
+    }
+
+    @Test
+    @DisplayName("정상 : ERP 이체 후 To Bin 세 번째 자리를 8 로 바꿔 승인한다")
+    void success() {
+        requestList(request("A1"));
+
+        assertThat(runTransfer()).containsEntry("FULL", 1);
+
+        assertThat(steps("A1")).containsExactly("INTAKE:SUCCESS", "STOCK_CHECK:SUCCESS", "ERP_MAPPING:SUCCESS",
+                "ERP_TRANSFER:SUCCESS", "GEMS_APPROVAL:SUCCESS");
+        Map<String, Object> erp = IF.requests(ERP).get(0);
+        assertThat(erp).containsEntry("PI_FWER", "1000").containsEntry("PI_FLGO", "1100")
+                .containsEntry("PI_TWER", "1000").containsEntry("PI_TLGO", "1100").containsEntry("PI_MATNR", "MAT-A1");
+        assertThat(num(erp.get("PI_MENGE"))).isEqualTo(50);
+        Map<String, Object> approve = IF.requests(APPROVE).get(0);
+        assertThat(approve).containsEntry("TO_BIN", "TB-01-8-55").containsEntry("TRANS_REQBY_NM", "홍길동");
+        assertThat(num(approve.get("TRANS_QTY"))).isEqualTo(50);
+        assertThat(IF.requests(REJECT)).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT EXEC_TYPE_CD FROM STOCK_NEW_FCT WHERE PARTREQ_OID = 'A1'", String.class))
+                .isEqualTo("BATCH");
+    }
+
+    @Test
+    @DisplayName("청구목록이 없으면 NO_DATA 로 끝난다")
+    void noData() {
+        assertThat(runTransfer()).containsEntry("RESULT", "NO_DATA");
+        assertThat(count("SELECT COUNT(*) FROM STOCK_PROCESS_FCT")).isZero();
+    }
+
+    @Test
+    @DisplayName("가용재고 부족 : 마스터 문구로 반려하고 ERP 는 호출하지 않는다")
+    void shortStock() {
+        Map<String, Object> r = request("A1");
+        r.put("CURBAL", 60);
+        requestList(r);
+
+        assertThat(runTransfer()).containsEntry("REJECT", 1);
+
+        assertThat(steps("A1")).containsExactly("INTAKE:SUCCESS", "STOCK_CHECK:REJECTED", "GEMS_REJECT:SUCCESS");
+        assertThat(IF.requests(REJECT).get(0))
+                .containsEntry("TRANS_REJT_REASON", "가용재고가 요청 수량보다 부족하여 반려합니다.");
+        assertThat(IF.requests(ERP)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("코드 매핑 없음 : ERP 를 호출하지 않고 반려한다")
+    void codeMapMissing() {
+        Map<String, Object> r = request("A1");
+        r.put("TO_SITEID", "XX99");
+        requestList(r);
+
+        assertThat(runTransfer()).containsEntry("REJECT", 1);
+        assertThat(steps("A1")).endsWith("ERP_MAPPING:REJECTED", "GEMS_REJECT:SUCCESS");
+        assertThat(IF.requests(ERP)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("ERP 실패 응답 : 응답 메시지를 반려사유로 보낸다")
+    void erpFailWithMessage() {
+        requestList(request("A1"));
+        IF.reply(ERP, "E", "자재 잠김");
+
+        assertThat(runTransfer()).containsEntry("REJECT", 1);
+
+        assertThat(steps("A1")).endsWith("ERP_TRANSFER:REJECTED", "GEMS_REJECT:SUCCESS");
+        assertThat(IF.requests(REJECT).get(0)).containsEntry("TRANS_REJT_REASON", "자재 잠김");
+        Map<String, Object> erpLog = logs("A1", NEW).get(3);
+        assertThat(erpLog).containsEntry("AGENT_REJT_REASON", "자재 잠김").containsEntry("AGENT_ERR_CD", null);
+    }
+
+    @Test
+    @DisplayName("ERP 실패 응답에 메시지가 없으면 메시지 마스터 문구로 반려한다")
+    void erpFailWithoutMessage() {
+        requestList(request("A1"));
+        IF.reply(ERP, "E", null);
+
+        runTransfer();
+
+        assertThat(IF.requests(REJECT).get(0)).containsEntry("TRANS_REJT_REASON", "ERP 재고 이체 실패");
+    }
+
+    @Test
+    @DisplayName("ERP 4xx 는 거절로 보고 반려한다")
+    void erp4xx() {
+        requestList(request("A1"));
+        IF.replyHttp(ERP, 400, "필수값 오류");
+
+        assertThat(runTransfer()).containsEntry("REJECT", 1);
+        assertThat(IF.requests(REJECT).get(0)).containsEntry("TRANS_REJT_REASON", "필수값 오류");
+    }
+
+    @Test
+    @DisplayName("ERP 5xx 3회 : 반려 없이 재시도하다 ERROR_CONFIRMED 로 끝나고 더 호출하지 않는다")
+    void erp5xxUntilConfirmed() {
+        requestList(request("A1"));
+        for (int i = 0; i < 3; i++) {
+            IF.replyHttp(ERP, 503, "점검중");
+        }
+
+        assertThat(runTransfer()).containsEntry("ERROR", 1);
+        assertThat(lastLog("A1", NEW)).containsEntry("AGENT_ERR_CD", "IF_HTTP_5XX");
+        assertThat(runTransfer()).containsEntry("ERROR", 1);
+        assertThat(runTransfer()).containsEntry("ERROR_CONFIRMED", 1);
+        assertThat(runTransfer()).containsEntry("SKIP", 1);
+
+        assertThat(steps("A1")).endsWith("ERP_TRANSFER:ERROR", "ERP_TRANSFER:ERROR", "ERP_TRANSFER:ERROR_CONFIRMED");
+        assertThat(IF.requests(ERP)).hasSize(3);
+        assertThat(IF.requests(REJECT)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("ERP 연결 실패 : ERROR 로 남기고 반려하지 않는다")
+    void erpConnectionFail() throws Exception {
+        requestList(request("A1"));
+        int closedPort;
+        try (java.net.ServerSocket s = new java.net.ServerSocket(0)) {
+            closedPort = s.getLocalPort();
+        }
+        ReflectionTestUtils.setField(ifClient, "erpBaseUrl", "http://localhost:" + closedPort);
+
+        assertThat(runTransfer()).containsEntry("ERROR", 1);
+        assertThat(lastLog("A1", NEW)).containsEntry("STATUS_CD", "ERROR").containsEntry("AGENT_ERR_CD", "IF_CONN_FAIL");
+        assertThat(IF.requests(REJECT)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("ERP 응답 타임아웃 : UNKNOWN 으로 남기고 다음 실행 때 같은 PROCESS_ID 로 재시도한다")
+    void erpTimeoutThenRetry() {
+        requestList(request("A1"));
+        IF.replyTimeout(ERP);
+
+        assertThat(runTransfer()).containsEntry("UNKNOWN", 1);
+        assertThat(lastLog("A1", NEW)).containsEntry("STATUS_CD", "UNKNOWN").containsEntry("AGENT_ERR_CD", "IF_TIMEOUT");
+
+        assertThat(runTransfer()).containsEntry("RESUME", 1);
+        assertThat(steps("A1")).endsWith("ERP_TRANSFER:UNKNOWN", "ERP_TRANSFER:SUCCESS", "GEMS_APPROVAL:SUCCESS");
+        assertThat(count("SELECT COUNT(DISTINCT PROCESS_ID) FROM STOCK_PROCESS_FCT")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("EMS 승인 실패 : 다음 실행 때 승인만 재시도하고 ERP 이체는 다시 보내지 않는다")
+    void approvalFailThenResume() {
+        requestList(request("A1"));
+        IF.reply(APPROVE, "E", "잠시 후 재시도");
+
+        assertThat(runTransfer()).containsEntry("ERROR", 1);
+        assertThat(runTransfer()).containsEntry("RESUME", 1);
+
+        assertThat(steps("A1")).endsWith("ERP_TRANSFER:SUCCESS", "GEMS_APPROVAL:ERROR", "GEMS_APPROVAL:SUCCESS");
+        assertThat(IF.requests(ERP)).hasSize(1);
+        assertThat(IF.requests(REJECT)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("EMS 반려 실패 : 다음 실행 때 처음 반려사유 그대로 반려만 재시도한다")
+    void rejectFailThenRetry() {
+        requestList(request("A1"));
+        IF.reply(ERP, "E", "자재 잠김");
+        IF.replyHttp(REJECT, 503, "점검중");
+
+        assertThat(runTransfer()).containsEntry("ERROR", 1);
+        assertThat(runTransfer()).containsEntry("RESUME", 1);
+
+        assertThat(IF.requests(ERP)).hasSize(1);
+        assertThat(IF.requests(REJECT)).hasSize(2).extracting(r -> r.get("TRANS_REJT_REASON"))
+                .containsExactly("자재 잠김", "자재 잠김");
+    }
+
+    @Test
+    @DisplayName("완료된 건이 다시 오면 중복으로 반려한다")
+    void duplicateAfterDone() {
+        requestList(request("A1"));
+        runTransfer();
+
+        assertThat(runTransfer()).containsEntry("DUPLICATE", 1);
+        assertThat(IF.requests(ERP)).hasSize(1);
+        assertThat(IF.requests(REJECT).get(0)).containsEntry("TRANS_REJT_REASON", "중복 이체 청구");
+    }
+
+    @Test
+    @DisplayName("같은 청구 내용이 다른 OID 로 다시 오면 처리에서 제외한다")
+    void alreadyReceivedGroupKey() {
+        requestList(request("A1"));
+        runTransfer();
+        Map<String, Object> same = request("A1");
+        same.put("PARTREQ_OID", "A2");
+        requestList(same);
+
+        assertThat(runTransfer()).containsEntry("EXCLUDED_RECEIVED", 1).containsEntry("FULL", 0);
+        assertThat(IF.requests(ERP)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("ERP 이체가 IN_PROGRESS 로 남은 건은 이중 이체를 막기 위해 보류한다")
+    void holdWhenErpInProgress() {
+        requestList(request("A1"));
+        runTransfer();
+        jdbc.update("DELETE FROM STOCK_PROCESS_FCT WHERE STEP_CD = 'GEMS_APPROVAL'");
+        jdbc.update("UPDATE STOCK_PROCESS_FCT SET STATUS_CD = 'IN_PROGRESS' WHERE STEP_CD = 'ERP_TRANSFER'");
+
+        assertThat(runTransfer()).containsEntry("HOLD", 1);
+        assertThat(IF.requests(ERP)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("INTAKE 적재 실패 : 이력을 남기고, 데이터가 고쳐지면 다음 실행 때 처리한다")
+    void intakeErrorThenRecover() {
+        Map<String, Object> bad = request("A1");
+        bad.put("TO_BASKET", "X".repeat(51));
+        requestList(bad, request("A2"));
+
+        assertThat(runTransfer()).containsEntry("ERROR", 1).containsEntry("FULL", 1);
+        assertThat(lastLog("A1", NEW)).containsEntry("STEP_CD", "INTAKE").containsEntry("AGENT_ERR_CD", "INTAKE_FAIL");
+
+        requestList(request("A1"));
+        assertThat(runTransfer()).containsEntry("FULL", 1);
+    }
+
+    @Test
+    @DisplayName("실행 락 : 실행 중이면 ALREADY_RUNNING, 만료된 락은 넘겨받고, 끝나면 해제한다")
+    void lock() {
+        requestList(request("A1"));
+        jdbc.update("UPDATE STOCK_AGENT_LOCK SET RUN_TOKEN = 'other', EXEC_TYPE_CD = 'MANUAL', START_DT = SYSDATE, "
+                + "EXPIRE_DT = SYSDATE + 1 WHERE LOCK_NM = 'TRANSFER_NEW'");
+        assertThat(runTransfer()).containsEntry("RESULT", "ALREADY_RUNNING").containsEntry("RUNNING_EXEC_TYPE", "MANUAL");
+        assertThat(IF.requests(REQUEST_LIST)).isEmpty();
+
+        jdbc.update("UPDATE STOCK_AGENT_LOCK SET EXPIRE_DT = SYSDATE - 1 WHERE LOCK_NM = 'TRANSFER_NEW'");
+        assertThat(runTransfer()).containsEntry("FULL", 1);
+        assertThat(count("SELECT COUNT(*) FROM STOCK_AGENT_LOCK WHERE RUN_TOKEN IS NOT NULL")).isZero();
+    }
+}

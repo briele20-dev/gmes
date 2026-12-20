@@ -350,7 +350,10 @@ public class TransferFollowUpService {
         }
     }
 
-    /** ERP 역이체는 끝났는데 To Bin 원복이 실패했던 건 : 같은 PROCESS_ID 로 원복만 재시도 */
+    /**
+     * ERP 역이체는 끝났는데 원복 팩트 적재 또는 To Bin 원복이 실패했던 건 : 같은 PROCESS_ID 로 적재부터 다시 한다.
+     * 이미 적재된 건은 같은 행을 갱신한다 (FOLLOWUP_ID 당 1건).
+     */
     private String resumeRestore(String oid, String processType, String processId) {
         Map<String, Object> mapped = repository.selectMappedByProcessId(processId);
         Map<String, Object> ctx = step.newContext(oid, processId, processType,
@@ -360,6 +363,9 @@ public class TransferFollowUpService {
             return OUT_ERROR;
         }
         LOG.info("[FOLLOW-UP] To Bin 원복 재시도 PARTREQ_OID={}, PROCESS_ID={}", oid, processId);
+        if (!saveRestoreFact(ctx, oid, toDecimal(mapped.get(PI_MENGE)))) {
+            return OUT_ERROR;   // 적재 실패 -> IF-04 호출 안 함, 다음 실행 때 다시 적재부터
+        }
         return restore(ctx, oid, toDecimal(mapped.get(PI_MENGE)), OUT_RESUME);
     }
 
