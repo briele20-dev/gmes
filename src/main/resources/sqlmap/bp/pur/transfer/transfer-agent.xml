@@ -455,10 +455,13 @@
                      , PROCESS_ID
                      , FOLLOWUP_ID
                      , STEP_CD
-                     , (SELECT MAX(R.AGENT_REJT_REASON) KEEP (DENSE_RANK LAST ORDER BY R.LOG_ID)
+                     , (SELECT R.AGENT_REJT_REASON
                           FROM STOCK_PROCESS_FCT R
                          WHERE R.PROCESS_ID = P.PROCESS_ID
-                           AND R.STATUS_CD  = 'REJECTED')                           AS AGENT_REJT_REASON
+                           AND R.LOG_ID     = (SELECT MAX(R2.LOG_ID)
+                                                 FROM STOCK_PROCESS_FCT R2
+                                                WHERE R2.PROCESS_ID = R.PROCESS_ID
+                                                  AND R2.STATUS_CD  = 'REJECTED')) AS AGENT_REJT_REASON
                   FROM STOCK_PROCESS_FCT P
                  WHERE PARTREQ_OID     = #{p.PARTREQ_OID}
                    AND PROCESS_TYPE_CD = #{p.PROCESS_TYPE_CD}

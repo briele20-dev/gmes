@@ -604,13 +604,37 @@ EMS 5번 IF가 연동되기 전에는 `STOCK_FU_FCT_EMS` 테이블을 후속처�
 | TEST-FU-003 | YE_RTNQTY = 25 > 원이체 20 | ERP_MAPPING 실패 → 반려 |
 | TEST-FU-004 | 원이체 없음 | ORIGINAL_TRANSFER_CHECK 실패 → 반려 |
 | TEST-FU-005 | YE_DELIVERYQTY 없음, YE_RTNQTY = 0 | 처리 대상 아님 (SKIP) |
-| TEST-FU-002 (2번째 행) | 같은 목록 안의 중복 | 중복 (DUPLICATE) |
+| TEST-FU-002 (2번째 행) | 같은 목록 안의 중복 | 건너뜀 (SKIP) |
 
 - 5번 IF만 테이블로 대체합니다. 7번 IF(ERP 역이체)와 3·4번 IF(반려, To Bin 원복)는 실제 URL로 호출하므로, 연결할 수 없으면 해당 단계가 `ERROR`로 기록되고 다음 실행 때 재시도됩니다(`transfer.retry.max` 초과 시 `ERROR_CONFIRMED`).
 - 스케줄이 켜져 있으면 1분마다 같은 테이블을 다시 읽습니다. 이미 처리한 건은 이력 때문에 종료·보류·재시도로 분기되므로 중복 처리되지는 않지만, 한 번만 돌려 보려면 스케줄을 끄고 수동 실행합니다.
 - 다시 테스트하려면 스크립트 하단의 초기화 DELETE 문으로 `TEST-FU-%` 건을 지우고 2번 시드부터 다시 실행합니다.
 - 7.1 신규이체 테스트로 ERP 이체에 성공한 건(예: `TEST-001`)은 시드 없이 `STOCK_FU_FCT_EMS`에 행만 추가하면 후속처리할 수 있습니다.
 - EMS 연동이 끝나면 테이블, SQL(`selectTestFollowUpList`), Repository 메서드, `TransferFollowUpService.getFollowUpTargets()`의 분기, properties 설정을 삭제합니다.
+
+### 7.3 Oracle 없이 자동 테스트 (H2)
+
+```
+gradlew.bat test
+```
+
+Oracle, EMS, ERP 없이 실행됩니다. 결과 보고서는 `build/reports/tests/test/index.html`입니다.
+
+- **DB**: H2 메모리 DB를 Oracle 호환 모드로 띄우고, 테스트마다 운영 DDL(`db/STOCK_TRANSFER_DDL.sql`)로 다시 만듭니다. 7.1, 7.2의 테스트 데이터 스크립트도 그대로 실행해 검증합니다.
+- **EMS/ERP**: `FakeIfServer`(로컬 HTTP 서버)가 대신 응답합니다. 실패 응답, HTTP 4xx/5xx, 타임아웃을 지정할 수 있습니다.
+- **SqlSession**: `TransferTestApplication`이 실제 프로젝트처럼 파라미터를 `p`/`g`로 감쌉니다.
+
+| 테스트 클래스 (`src/test/java/pur/transfer`) | 대상 |
+|---|---|
+| `NewTransferTest` | 신규이체: 정상, 반려, 재시도, 타임아웃, 중복, 보류, 실행 락 |
+| `FollowUpTest` | 후속처리: 반품, 택배 0개, 역이체 실패, 원복 재시도 |
+| `ManualRunTest` | 챗봇 이체요청 API: 수신, 선택 실행, 실행 중 안내 |
+
+H2는 Oracle과 완전히 같지 않으므로 운영 반영 전에 실제 Oracle에서 SQL을 확인해야 합니다. 특히 다음은 H2 결과만으로 판단하지 않습니다.
+
+- 여러 서버의 동시 락 선점, 날짜 계산, 실행 계획과 성능
+- 빈 문자열을 NULL로 보는 동작, `VARCHAR2` 길이(Oracle 기본은 바이트 기준이라 한글은 더 빨리 초과)
+- `MERGE ... USING (SELECT ? ...)`의 파라미터 타입: H2가 추론하지 못해 테스트에서만 `H2ParamTypeInterceptor`로 보완합니다.
 
 ---
 
@@ -640,4 +664,4 @@ EMS 5번 IF가 연동되기 전에는 `STOCK_FU_FCT_EMS` 테이블을 후속처�
 
 ## 9. 미구현 범위
 
-- **컴파일 검증**: Spring, MyBatis 라이브러리가 없어 최소 스텁으로만 컴파일을 확인했습니다. 실제 프로젝트 빌드와 DB 실행은 확인하지 않았습니다.
+- **실제 Oracle 검증**: 빌드와 H2 자동 테스트(7.3)까지 확인했습니다. 실제 Oracle DB와 EMS/ERP 연동은 확인하지 않았습니다.
