@@ -15,3 +15,6 @@ out/
 # local
 .claude/settings.local.json
 *.log
+
+# gradle
+.gradle/

@@ -1,0 +1,46 @@
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '3.2.12'
+    id 'io.spring.dependency-management' version '1.1.7'
+}
+
+group = 'pur'
+version = '0.0.1-SNAPSHOT'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // Spring MVC (@RestController), RestTemplate, slf4j/logback
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    // org.apache.ibatis.session.SqlSession (SqlSession 래퍼/설정은 실제 프로젝트 쪽에 있음)
+    implementation 'org.mybatis.spring.boot:mybatis-spring-boot-starter:3.0.4'
+    // Oracle JDBC
+    runtimeOnly 'com.oracle.database.jdbc:ojdbc8:23.5.0.24.07'
+
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'   // 주석, 안내 문구가 한글
+}
+
+// 이 저장소에는 @SpringBootApplication 메인 클래스와 SqlSession 구성이 없다 (실제 프로젝트에 있음).
+// 실행 가능한 jar 대신 일반 jar 만 만든다.
+tasks.named('bootJar') {
+    enabled = false
+}
+tasks.named('jar') {
+    enabled = true
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}

@@ -29,6 +29,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | `src/main/resources/sqlmap/bp/pur/transfer/transfer-agent.xml` | MyBatis SQL 매퍼 |
 | `src/main/resources/db/STOCK_TRANSFER_DDL.sql` | 테이블 8개, 시퀀스 3개, PK/FK, 기준 데이터 예시 |
 | `src/main/resources/config/transfer-if.properties` | EMS/ERP URL, ERP 기본값 설정 |
+| `build.gradle`, `settings.gradle`, `gradlew`, `gradle/wrapper/*` | Gradle 빌드 설정 (Spring Boot 3.2, Java 17, MyBatis, Oracle ojdbc8) |
 
 ---
 
@@ -479,6 +480,13 @@ Oracle은 null 값을 바인딩할 때 타입을 지정하지 않으면 오류�
 ---
 
 ## 7. 실행 방법
+
+### 7.-1 빌드 방법 (Gradle)
+
+- JDK 17 이상이 필요합니다. Spring Boot 3 기준이라 `jakarta.*` 네임스페이스를 씁니다 (`javax.*` 아님).
+- `./gradlew compileJava` : 컴파일만, `./gradlew build` : 컴파일 + 테스트 + jar (Windows는 `gradlew.bat`).
+- 의존성은 Maven Central에서 받습니다 (`spring-boot-starter-web`, `mybatis-spring-boot-starter`, `ojdbc8`). 사내 저장소를 쓰면 `build.gradle`의 `repositories`에 추가하세요.
+- 이 저장소에는 `@SpringBootApplication` 메인 클래스와 `SqlSession` 구성(`p`/`g` 파라미터 래퍼)이 없어 실행 가능한 jar(`bootJar`)는 만들지 않고 일반 jar만 만듭니다. 메인 클래스와 `SqlSession` 구성은 실제 프로젝트 쪽에 있습니다.
 
 ### 7.0 챗봇 이체요청 API (수신 / 실행)
 
