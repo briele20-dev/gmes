@@ -1,5 +1,6 @@
 package pur.transfer;
 
+import java.sql.Timestamp;
 import java.util.Map;
 
 import org.junit.jupiter.api.DisplayName;
@@ -52,6 +53,25 @@ class NewTransferTest extends AbstractTransferTest {
         assertThat(IF.requests(REJECT)).isEmpty();
         assertThat(jdbc.queryForObject("SELECT EXEC_TYPE_CD FROM STOCK_NEW_FCT WHERE PARTREQ_OID = 'A1'", String.class))
                 .isEqualTo("BATCH");
+    }
+
+    @Test
+    @DisplayName("EMS 일시 문자열을 TIMESTAMP / DATE 컬럼에 적재하고, 해석할 수 없으면 NULL 로 두고 이체는 계속한다")
+    void dateColumns() {
+        Map<String, Object> r = request("A1");
+        r.put("TRANS_REQ_DT", "2026-11-29 09:00:01.123456");
+        r.put("MAXREC_DT", "20261101");
+        r.put("TRANS_DT", "미정");
+        requestList(r);
+
+        assertThat(runTransfer()).containsEntry("FULL", 1);
+
+        assertThat(jdbc.queryForObject("SELECT TRANS_REQ_DT FROM STOCK_NEW_FCT WHERE PARTREQ_OID = 'A1'", Timestamp.class))
+                .isEqualTo(Timestamp.valueOf("2026-11-29 09:00:01.123456"));
+        assertThat(jdbc.queryForObject("SELECT MAXREC_DT FROM STOCK_NEW_FCT WHERE PARTREQ_OID = 'A1'", Timestamp.class))
+                .isEqualTo(Timestamp.valueOf("2026-11-01 00:00:00"));
+        assertThat(count("SELECT COUNT(*) FROM STOCK_NEW_FCT WHERE PARTREQ_OID = 'A1' AND TRANS_DT IS NULL "
+                + "AND CREATE_DT IS NOT NULL AND ETL_DT IS NOT NULL")).isEqualTo(1);
     }
 
     @Test

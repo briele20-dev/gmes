@@ -52,6 +52,10 @@ public final class TransferConst {
     public static final List<String> NEW_NUMBER_FIELDS = Collections.unmodifiableList(Arrays.asList(
             CURBAL, REQUEST_CURBAL, LINE_INV, LASTCODE, TRANS_QTY, TRANS_COST));
 
+    /** STOCK_NEW_FCT 의 EMS 일시 컬럼 (TRANS_REQ_DT, TRANS_DT : TIMESTAMP(6), MAXREC_DT : DATE) */
+    public static final List<String> NEW_DATETIME_FIELDS = Collections.unmodifiableList(Arrays.asList(
+            TRANS_REQ_DT, TRANS_DT, MAXREC_DT));
+
     /* =====================================================================
      * 1-2. STOCK_FU_FCT 재고이체 후속 팩트 테이블 (5번 IF 응답 필드명)
      *      PARTREQ_OID, PROCESS_TYPE_CD 는 공통 키 사용

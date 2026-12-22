@@ -1,6 +1,7 @@
 package pur.transfer;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -650,12 +651,22 @@ public class TransferService {
 
     /**
      * STOCK_NEW_FCT 적재용으로 정규화.
-     * Number 컬럼은 BigDecimal 로 바꾸고(null 은 null 유지), 처리유형 코드는 NEW_TRANSFER 로 고정한다.
+     * Number 컬럼은 BigDecimal, 일시 컬럼은 Timestamp 로 바꾸고(null 은 null 유지), 처리유형 코드는 NEW_TRANSFER 로 고정한다.
+     * 일시는 이체 판단에 쓰지 않으므로 형식을 해석할 수 없으면 경고 로그(원문 포함)만 남기고 NULL 로 적재한다.
      */
     private static Map<String, Object> normalizeNew(Map<String, Object> item) {
         Map<String, Object> newRow = new HashMap<String, Object>(item);
         for (String k : NEW_NUMBER_FIELDS) {
             newRow.put(k, toDecimalOrNull(item.get(k)));
+        }
+        for (String k : NEW_DATETIME_FIELDS) {
+            Object raw = item.get(k);
+            Timestamp ts = toTimestampOrNull(raw);
+            if (ts == null && !isBlank(str(raw))) {
+                LOG.warn("[TRANSFER] 일시 형식 해석 불가 -> NULL 로 적재 PARTREQ_OID={}, {}={}",
+                        item.get(PARTREQ_OID), k, raw);
+            }
+            newRow.put(k, ts);
         }
         newRow.put(PROCESS_TYPE_CD, PROCESS_TYPE_NEW_TRANSFER);
         return newRow;
