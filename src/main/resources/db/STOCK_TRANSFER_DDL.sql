@@ -1,7 +1,7 @@
 -- =====================================================================
 -- 재고이체 Agent 테이블 (Oracle)
 -- 컬럼 길이/타입은 예시. EMS/ERP 실제 규격에 맞게 조정.
--- 타입 기준 : CREATE_DT, ETL_DT, TRANS_REQ_DT, TRANS_DT = TIMESTAMP(6) / MAXREC_DT = DATE / 수량, 재고 = NUMBER
+-- 타입 기준 : CREATE_DT, ETL_DT, TRANS_REQ_DT, TRANS_DT, TRANS_COMP_DT, YE_DELIVERY_DT = TIMESTAMP(6) / MAXREC_DT = DATE / 수량, 재고 = NUMBER
 -- 기존 DB 변경 : STOCK_TRANSFER_ALTER_TYPE.sql
 --
 -- 테이블 (생성 순서 = 부모 -> 자식)
@@ -98,8 +98,8 @@ CREATE TABLE STOCK_FU_FCT (
     YE_REQQTY            NUMBER,                   -- 청구수량
     YE_DELIVERYQTY       NUMBER,                   -- 택배수량
     YE_RTNQTY            NUMBER,                   -- 반납수량
-    TRANS_COMP_DT        VARCHAR2(20),             -- 이체완료시간 (EMS 원문)
-    YE_DELIVERY_DT       VARCHAR2(20),             -- 택배완료시간 (EMS 원문)
+    TRANS_COMP_DT        TIMESTAMP(6),             -- 이체완료시간
+    YE_DELIVERY_DT       TIMESTAMP(6),             -- 택배완료시간
     YE_RTNREJDESC        VARCHAR2(1000),           -- 변동사유
     YE_RTNDESCRIPTION    VARCHAR2(1000),           -- 반납사유
     EXCESSIVE_ASK_REASON VARCHAR2(1000),           -- 상세사유
@@ -298,8 +298,8 @@ COMMENT ON COLUMN STOCK_FU_FCT.DELIVERYYN IS '상태';
 COMMENT ON COLUMN STOCK_FU_FCT.YE_REQQTY IS '청구수량';
 COMMENT ON COLUMN STOCK_FU_FCT.YE_DELIVERYQTY IS '택배수량';
 COMMENT ON COLUMN STOCK_FU_FCT.YE_RTNQTY IS '반납수량';
-COMMENT ON COLUMN STOCK_FU_FCT.TRANS_COMP_DT IS '이체완료시간 (EMS 원문)';
-COMMENT ON COLUMN STOCK_FU_FCT.YE_DELIVERY_DT IS '택배완료시간 (EMS 원문)';
+COMMENT ON COLUMN STOCK_FU_FCT.TRANS_COMP_DT IS '이체완료시간';
+COMMENT ON COLUMN STOCK_FU_FCT.YE_DELIVERY_DT IS '택배완료시간';
 COMMENT ON COLUMN STOCK_FU_FCT.YE_RTNREJDESC IS '변동사유';
 COMMENT ON COLUMN STOCK_FU_FCT.YE_RTNDESCRIPTION IS '반납사유';
 COMMENT ON COLUMN STOCK_FU_FCT.EXCESSIVE_ASK_REASON IS '상세사유';

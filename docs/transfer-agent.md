@@ -101,7 +101,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
   - TO_SITEID: `STOCK_NEW_FCT.LOCATION`과 같은 `GEMS_LOCATION`을 가진 `STOCK_CODE_MAP_MST.GEMS_TO_SITEID` 코드. 매핑이 없거나 값이 여러 개면 적재 실패로 보고 IF-04를 보내지 않습니다(마스터를 고치면 다음 실행 때 다시 처리).
   - TO_BASKET, TRANS_COST, TRANS_REQBY_NM: 원이체 `STOCK_NEW_FCT` 값
 - `STOCK_CODE_MAP_MST`는 CREATE_DT/ETL_DT 대신 REGR_ID, REG_DTTM, MODR_ID, MOD_DTTM 을 씁니다(마스터 등록자와 수정자 관리용, Agent는 읽기만 합니다).
-- 컬럼 타입 기준: `CREATE_DT`, `ETL_DT`, `TRANS_REQ_DT`, `TRANS_DT`는 TIMESTAMP(6), `MAXREC_DT`는 DATE, 수량·재고는 NUMBER입니다. 이미 만든 테이블은 `db/STOCK_TRANSFER_ALTER_TYPE.sql`로 바꿉니다.
+- 컬럼 타입 기준: `CREATE_DT`, `ETL_DT`, `TRANS_REQ_DT`, `TRANS_DT`, `TRANS_COMP_DT`, `YE_DELIVERY_DT`는 TIMESTAMP(6), `MAXREC_DT`는 DATE, 수량·재고는 NUMBER입니다. 이미 만든 테이블은 `db/STOCK_TRANSFER_ALTER_TYPE.sql`로 바꿉니다.
 - 1번 IF 응답 필드는 `STOCK_NEW_FCT` 컬럼과 같습니다(`PROCESS_TYPE_CD`는 Agent가 `NEW_TRANSFER`로 채웁니다).
 
 **채번**
@@ -358,7 +358,7 @@ ERP 이체(신규이체)와 ERP 역이체(후속처리)가 위 표의 "반려 �
 - `STOCK_NEW_FCT`의 Number 컬럼(`NEW_NUMBER_FIELDS`: CURBAL, REQUEST_CURBAL, LINE_INV, LASTCODE, TRANS_QTY, TRANS_COST)은 적재 전에 `BigDecimal`로 정규화합니다. 값이 없으면 null을 그대로 둡니다.
 - 계산할 때 null이나 빈 값은 0으로 봅니다. `"1,000"`처럼 쉼표가 있는 문자열도 처리합니다.
 - `double`로 계산하면 소수점 오차가 생길 수 있어 `BigDecimal`을 씁니다.
-- 일시 컬럼(`NEW_DATETIME_FIELDS`: TRANS_REQ_DT, TRANS_DT, MAXREC_DT)은 적재 전에 `Timestamp`로 바꿉니다. 해석할 수 없는 값은 경고 로그에 원문을 남기고 NULL로 적재하며, 이체 처리는 계속합니다.
+- 일시 컬럼(`NEW_DATETIME_FIELDS`: TRANS_REQ_DT, TRANS_DT, MAXREC_DT / `FU_DATETIME_FIELDS`: TRANS_COMP_DT, YE_DELIVERY_DT)은 적재 전에 `Timestamp`로 바꿉니다. 해석할 수 없는 값은 경고 로그에 원문을 남기고 NULL로 적재하며, 이체 처리는 계속합니다.
 
 ### 5.8 트랜잭션
 
@@ -650,7 +650,7 @@ H2는 Oracle과 완전히 같지 않으므로 운영 반영 전에 실제 Oracle
 - **부분이체 없음**: 전량 이체만 처리합니다. 가용재고가 요청수량보다 적으면 반려합니다. `PI_MENGE`는 요청수량(`TRANS_QTY`)을 그대로 보냅니다.
 - **코드 매핑 PK**: `STOCK_CODE_MAP_MST`의 PK는 (`GEMS_LOCATION`, `GEMS_TO_SITEID`, `ERP_PLANT`, `ERP_SL`)입니다. 같은 코드가 여러 행에 있어도 ERP 값이 같으면 1건으로 보고, 값이 다르면 ERROR입니다.
 - **기승인 건 중복 반려**: 승인 완료된 건이 다시 들어오면 반려를 보냅니다. EMS가 같은 OID의 승인을 취소하는지 확인이 필요합니다.
-- **날짜 필드 형식**: EMS가 보내는 형식이 확정되지 않아 `yyyyMMdd[HHmm[ss]]`, `yyyy-MM-dd HH:mm:ss[.SSSSSS]`, ISO 8601(시간대 포함)을 모두 받습니다. `TRANS_COMP_DT`, `YE_DELIVERY_DT`는 문자열(VARCHAR2(20))로 저장합니다.
+- **날짜 필드 형식**: EMS가 보내는 형식이 확정되지 않아 `yyyyMMdd[HHmm[ss]]`, `yyyy-MM-dd HH:mm:ss[.SSSSSS]`, ISO 8601(시간대 포함)을 모두 받습니다.
 - **To 사업장 코드 매핑 키**: `STOCK_NEW_FCT.TO_SITEID`(코드)로 `STOCK_CODE_MAP_MST.GEMS_TO_SITEID`를 조회합니다. `TO_SITEID_NM`(이름)은 조회에 쓰지 않습니다.
 - **PROCESS_TYPE_CD**: `STOCK_NEW_FCT`에는 EMS 응답값 대신 Agent가 `NEW_TRANSFER`를 채웁니다.
 - **STOCK_PROCESS_FCT.PROCESS_ID FK**: `STOCK_MAPPED_FCT.PROCESS_ID`를 참조하는 것으로 해석했습니다. 그래서 헤더 행을 이력보다 먼저 만듭니다.

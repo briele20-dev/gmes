@@ -7,14 +7,20 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * 재고이체 Agent 공통 유틸 (Map 값 변환 등).
  */
 public final class TransferUtils {
+
+    private static final Logger LOG = LoggerFactory.getLogger(TransferUtils.class);
 
     private static final int MAX_MSG_LEN = 1000;
 
@@ -86,6 +92,22 @@ public final class TransferUtils {
             return Timestamp.valueOf(dt);
         } catch (DateTimeException e) {
             return null;   // 13월, 25시 등
+        }
+    }
+
+    /**
+     * row 의 EMS 일시 컬럼을 Timestamp 로 바꾼다.
+     * 일시는 이체 판단에 쓰지 않으므로 해석할 수 없으면 경고 로그(원문 포함)만 남기고 NULL 로 둔다.
+     */
+    public static void convertDateTimes(Map<String, Object> row, List<String> fields) {
+        for (String k : fields) {
+            Object raw = row.get(k);
+            Timestamp ts = toTimestampOrNull(raw);
+            if (ts == null && !isBlank(str(raw))) {
+                LOG.warn("[TRANSFER] 일시 형식 해석 불가 -> NULL 로 적재 PARTREQ_OID={}, {}={}",
+                        row.get(TransferConst.PARTREQ_OID), k, raw);
+            }
+            row.put(k, ts);
         }
     }
 

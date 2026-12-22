@@ -1,5 +1,6 @@
 package pur.transfer;
 
+import java.sql.Timestamp;
 import java.util.Map;
 
 import org.junit.jupiter.api.DisplayName;
@@ -39,6 +40,22 @@ class FollowUpTest extends AbstractTransferTest {
         assertThat(steps("TEST-FU-003", "RETURN")).endsWith("ERP_MAPPING:REJECTED");
         assertThat(steps("TEST-FU-004", "RETURN")).endsWith("ORIGINAL_TRANSFER_CHECK:REJECTED");
         assertThat(IF.requests(REJECT)).as("후속처리는 EMS 로 반려를 보내지 않는다").isEmpty();
+    }
+
+    @Test
+    @DisplayName("EMS 일시 문자열을 TIMESTAMP 컬럼에 적재하고, 해석할 수 없으면 NULL 로 두고 계속 처리한다")
+    void dateColumns() {
+        originalDone("A1");
+        Map<String, Object> r = followUp("A1", 50, 10);
+        r.put("TRANS_COMP_DT", "20261201100000");
+        r.put("YE_DELIVERY_DT", "미정");
+        followUpList(r);
+
+        assertThat(runFollowUp()).containsEntry("RESTORED", 1);
+
+        assertThat(jdbc.queryForObject("SELECT TRANS_COMP_DT FROM STOCK_FU_FCT WHERE PARTREQ_OID = 'A1'", Timestamp.class))
+                .isEqualTo(Timestamp.valueOf("2026-12-01 10:00:00"));
+        assertThat(count("SELECT COUNT(*) FROM STOCK_FU_FCT WHERE PARTREQ_OID = 'A1' AND YE_DELIVERY_DT IS NULL")).isEqualTo(1);
     }
 
     @Test

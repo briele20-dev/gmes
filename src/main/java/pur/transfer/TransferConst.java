@@ -75,6 +75,10 @@ public final class TransferConst {
     public static final List<String> FU_NUMBER_FIELDS = Collections.unmodifiableList(Arrays.asList(
             YE_REQQTY, YE_DELIVERYQTY, YE_RTNQTY));
 
+    /** STOCK_FU_FCT 의 EMS 일시 컬럼 (TIMESTAMP(6)) */
+    public static final List<String> FU_DATETIME_FIELDS = Collections.unmodifiableList(Arrays.asList(
+            TRANS_COMP_DT, YE_DELIVERY_DT));
+
     /* ===== Agent 계산 필드 (테이블 컬럼 아님, 필드 매핑의 원천값으로 사용 가능) ===== */
     public static final String AVAIL_STOCK_QTY = "AVAIL_STOCK_QTY"; // 가용재고 = 총재고 - 라인재고
 

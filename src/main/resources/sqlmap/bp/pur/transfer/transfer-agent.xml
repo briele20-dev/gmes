@@ -260,8 +260,8 @@
              , #{p.YE_REQQTY,            jdbcType=NUMERIC}
              , #{p.YE_DELIVERYQTY,       jdbcType=NUMERIC}
              , #{p.YE_RTNQTY,            jdbcType=NUMERIC}
-             , #{p.TRANS_COMP_DT,        jdbcType=VARCHAR}
-             , #{p.YE_DELIVERY_DT,       jdbcType=VARCHAR}
+             , #{p.TRANS_COMP_DT,        jdbcType=TIMESTAMP}
+             , #{p.YE_DELIVERY_DT,       jdbcType=TIMESTAMP}
              , #{p.YE_RTNREJDESC,        jdbcType=VARCHAR}
              , #{p.YE_RTNDESCRIPTION,    jdbcType=VARCHAR}
              , #{p.EXCESSIVE_ASK_REASON, jdbcType=VARCHAR}
@@ -547,8 +547,8 @@
              , YE_REQQTY
              , YE_DELIVERYQTY
              , YE_RTNQTY
-             , TRANS_COMP_DT
-             , YE_DELIVERY_DT
+             , TO_CHAR(TRANS_COMP_DT, 'YYYYMMDDHH24MISS') AS TRANS_COMP_DT
+             , TO_CHAR(YE_DELIVERY_DT, 'YYYYMMDDHH24MISS') AS YE_DELIVERY_DT
              , YE_RTNREJDESC
              , YE_RTNDESCRIPTION
              , EXCESSIVE_ASK_REASON
