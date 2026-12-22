@@ -37,9 +37,9 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 
 | 번호 | IF | 방향 | 호출 시점 | 메서드 | 보내는 값 |
 |---|---|---|---|---|---|
-| 1 | 재고 이체 청구목록 조회 | Agent → EMS | 수동 실행 (수신 후 중복 검증, 5.2-1) | `getTransferRequestList()` | 없음 |
-| 2 | To Bin 변경 및 이체승인 | Agent → EMS | ERP 재고 이체 성공 후 | `approveTransfer()` | Bin 요청 필드 (아래) |
-| 3 | 이체 반려 요청 | Agent → EMS | 반려 발생 시 | `rejectTransfer()` | PARTREQ_OID, TRANS_REJT_REASON(반려사유) |
+| 1 | 재고 이체 청구목록 조회 | Agent → EMS | 수동 실행 (수신 후 중복 검증, 5.2-1) | `getTransferRequestList()` | `siteid` ("PU10, PU40, P1C4, P1C5, PU30", [TEMP] 임시 요청 필드, 추후 삭제) |
+| 2 | To Bin 변경 및 이체승인 | Agent → EMS | ERP 재고 이체 성공 후 | `approveTransfer()` | Bin 요청 필드 (아래) + `siteid`(=TO_SITEID), `userid`("Nanoaxis") |
+| 3 | 이체 반려 요청 | Agent → EMS | 반려 발생 시 | `rejectTransfer()` | PARTREQ_OID, TRANS_REJT_REASON(반려사유), `siteid`(=TO_SITEID), `userid`("Nanoaxis") |
 | 4 | EMS 재고 원복 요청 | Agent → EMS | 반품, 택배 0수량 건의 ERP 재고 역이체 성공 후, `STOCK_RESTORE_FCT` 적재 후 | `restoreToBin()` | Bin 요청 필드 (아래) |
 | 5 | 후속처리(반품, 택배 0건) 대상 조회 | Agent → EMS | 1분 주기 | `getFollowUpTargets()` | 없음 |
 | 6 | Agent 처리상태 입력 요청 | (사용안함, 주석 처리)  Agent → EMS | 상태 이력(STOCK_PROCESS_FCT) 등록/갱신 시 (5.5-1) | `sendAgentStatus()` | PARTREQ_OID, AGENT_STATUS(P 처리중 / Y 처리완료 / F 처리실패) |
@@ -55,6 +55,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | TO_BASKET, TRANS_COST, TO_SITEID, LOCATION, TRANS_REQBY_NM | To Basket, 이체단가, 이체사업장, 창고, 이체요청자 | `STOCK_NEW_FCT` 값 | 원이체 `STOCK_NEW_FCT` 값 |
 
 - To Bin 변경 규칙: `-`로 나눈 세 번째 자리 값을 `8`로 바꿉니다. 예) `TB-01-1-55` → `TB-01-8-55`. 세 번째 자리가 없으면 그 단계는 ERROR입니다.
+- 1번 IF는 요청 본문(`siteid`)이 생겨 기본 HTTP 메서드를 POST로 보냅니다 (`transfer.temp.request-list-method`, GET이면 본문 없이 호출). `siteid` 값은 `transfer.temp.request-siteid`, 2·3번의 `userid`는 `transfer.if.ems.userid`로 바꿉니다. 3번의 `siteid`는 `STOCK_NEW_FCT.TO_SITEID`를 조회해 넣습니다.
 - 응답의 처리 성공 여부는 `RESULT_CD`, 오류 메시지는 `RESULT_MSG`로 받는다고 가정했습니다.
 
 - `RestTemplate`으로 JSON을 주고받습니다. 연결 타임아웃은 5초, 응답 타임아웃은 30초입니다.
