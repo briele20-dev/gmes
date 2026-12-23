@@ -476,7 +476,7 @@ GEMS_RESTORE             4번 IF: EMS 재고 원복 요청 (STOCK_RESTORE_FCT �
 | `selectFieldMapList` / `selectMessage` | 필드 매핑, 메시지 마스터 조회 |
 | `selectCodeMapByLocation` / `selectCodeMapBySiteid` | 코드 매핑 조회 (From 창고 코드 / To 사업장 코드 각각) |
 
-Oracle은 null 값을 바인딩할 때 타입을 지정하지 않으면 오류가 날 수 있어서 모든 파라미터에 `jdbcType`을 지정했습니다.
+파라미터에는 `jdbcType`을 지정하지 않습니다. MyBatis 기본값(`jdbcTypeForNull=OTHER`)이면 Oracle에서 null 바인딩 시 `부적합한 열 유형: 1111`(ORA-17004) 오류가 나므로, 실제 프로젝트의 MyBatis 설정에 `jdbcTypeForNull=NULL`이 있어야 합니다.
 
 프로젝트 SqlSession은 파라미터를 `p`(요청 파라미터)와 `g`(공통 정보)로 감싸서 넘기므로, 모든 파라미터는 `#{p.PARTREQ_OID}`처럼 `p.`를 붙여 참조합니다. `selectKey`의 `keyProperty`도 `p.LOG_ID`입니다. 이 형태로 쓰지 않으면 `Parameter 'XXX' not found. Available parameters are [p, g]` 오류가 납니다.
 
