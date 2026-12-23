@@ -650,13 +650,14 @@ public class TransferService {
 
     /**
      * STOCK_NEW_FCT 적재용으로 정규화.
-     * Number 컬럼은 BigDecimal 로 바꾸고(null 은 null 유지), 처리유형 코드는 NEW_TRANSFER 로 고정한다.
+     * Number 컬럼은 BigDecimal, 일시 컬럼은 Timestamp 로 바꾸고(null 은 null 유지), 처리유형 코드는 NEW_TRANSFER 로 고정한다.
      */
     private static Map<String, Object> normalizeNew(Map<String, Object> item) {
         Map<String, Object> newRow = new HashMap<String, Object>(item);
         for (String k : NEW_NUMBER_FIELDS) {
             newRow.put(k, toDecimalOrNull(item.get(k)));
         }
+        convertDateTimes(newRow, NEW_DATETIME_FIELDS);
         newRow.put(PROCESS_TYPE_CD, PROCESS_TYPE_NEW_TRANSFER);
         return newRow;
     }

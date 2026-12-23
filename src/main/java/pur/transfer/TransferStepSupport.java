@@ -345,9 +345,11 @@ public class TransferStepSupport {
      */
     public String reject(Map<String, Object> ctx, final String reason) {
         final String oid = str(ctx.get(PARTREQ_OID));
+        // IF-03 요청 siteid : STOCK_NEW_FCT.TO_SITEID (INTAKE 에서 적재된 값)
+        final String toSiteid = str(repository.selectNewByOid(oid).get(TO_SITEID));
         Map<String, Object> res = runExternalStep(ctx, STEP_GEMS_REJECT, new IfCall() {
             public Map<String, Object> call() {
-                return ifClient.rejectTransfer(oid, reason);
+                return ifClient.rejectTransfer(oid, toSiteid, reason);
             }
         });
         return outcome(res, OUT_REJECT);

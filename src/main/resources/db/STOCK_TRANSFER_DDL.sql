@@ -1,6 +1,8 @@
 -- =====================================================================
 -- 재고이체 Agent 테이블 (Oracle)
 -- 컬럼 길이/타입은 예시. EMS/ERP 실제 규격에 맞게 조정.
+-- 타입 기준 : CREATE_DT, ETL_DT = TIMESTAMP(6) / 그 외 일시(TRANS_REQ_DT, TRANS_DT, MAXREC_DT, TRANS_COMP_DT, YE_DELIVERY_DT) = DATE / 수량, 재고 = NUMBER
+-- 기존 DB 변경 : STOCK_TRANSFER_ALTER_TYPE.sql (이미 TIMESTAMP(6) 으로 바꾼 DB 는 STOCK_TRANSFER_ALTER_DATE.sql)
 --
 -- 테이블 (생성 순서 = 부모 -> 자식)
 --   1. STOCK_NEW_FCT        재고이체 신규 팩트 (1번 IF 응답 적재)
@@ -53,32 +55,32 @@ CREATE TABLE STOCK_NEW_FCT (
     ITEMNUM              VARCHAR2(50),             -- 자재코드
     DESCRIPTION          VARCHAR2(300),            -- 품명
     STANDARD             VARCHAR2(500),            -- 규격
-    CURBAL               NUMBER(18,3),             -- 총 재고
-    REQUEST_CURBAL       NUMBER(18,3),             -- 현 재고
-    LINE_INV             NUMBER(18,3),             -- 라인 재고
+    CURBAL               NUMBER,                   -- 총 재고
+    REQUEST_CURBAL       NUMBER,                   -- 현 재고
+    LINE_INV             NUMBER,                   -- 라인 재고
     BINNUM               VARCHAR2(50),             -- BINNUM
     BASKET               VARCHAR2(50),             -- 선반코드
     LASTCODE             NUMBER(18,4),             -- 단가
     STATUS_NM            VARCHAR2(30),             -- 이체상태
-    TRANS_REQ_DT         VARCHAR2(20),             -- 이체요청시간 (EMS 원문)
+    TRANS_REQ_DT         DATE,                     -- 이체요청시간
     TO_SITEID            VARCHAR2(30),             -- To 사업장 코드
     TO_SITEID_NM         VARCHAR2(30),             -- To 사업장
     TRANS_LINE           VARCHAR2(50),             -- 이체라인
     TRANS_AREA           VARCHAR2(50),             -- 이체공정
     TO_LOCATION_NM       VARCHAR2(30),             -- 이체창고
-    TRANS_QTY            NUMBER(18,3),             -- 요청수량
+    TRANS_QTY            NUMBER,                   -- 요청수량
     TO_BIN               VARCHAR2(50),             -- To Bin
     TO_BASKET            VARCHAR2(50),             -- To Basket
     TRANS_COST           NUMBER(18,4),             -- 이체단가
-    MAXREC_DT            VARCHAR2(20),             -- 최종입고일 (EMS 원문)
+    MAXREC_DT            DATE,                     -- 최종입고일
     REQNUM               VARCHAR2(50),             -- 청구번호
     WONO                 VARCHAR2(50),             -- WO 번호
     TRANS_REQBY_NM       VARCHAR2(100),            -- 이체요청자
     TRANS_REJT_REASON    VARCHAR2(1000),           -- 반려사유
-    TRANS_DT             VARCHAR2(20),             -- 이체완료시간 (EMS 원문)
+    TRANS_DT             DATE,                     -- 이체완료시간
     EXEC_TYPE_CD         VARCHAR2(10),             -- 실행유형 코드 (BATCH / MANUAL 즉시 실행, 챗봇 요청 시 MANUAL)
-    CREATE_DT            DATE DEFAULT SYSDATE,     -- 최초 생성일시
-    ETL_DT               DATE DEFAULT SYSDATE,     -- 최종 적재일시
+    CREATE_DT            TIMESTAMP(6) DEFAULT SYSTIMESTAMP, -- 최초 생성일시
+    ETL_DT               TIMESTAMP(6) DEFAULT SYSTIMESTAMP, -- 최종 적재일시
     CONSTRAINT PK_STOCK_NEW_FCT PRIMARY KEY (PARTREQ_OID)
 );
 -- IF-1 수신 후 기접수 검증(groupKey = REQNUM, WONO, ITEMNUM, TO_SITEID) 조회용 인덱스
@@ -93,16 +95,16 @@ CREATE TABLE STOCK_FU_FCT (
     PARTREQ_OID          VARCHAR2(50)   NOT NULL,  -- EMS 식별키
     PROCESS_TYPE_CD      VARCHAR2(20)   NOT NULL,  -- 처리유형 코드 (RETURN / ZERO_DELIVERY)
     DELIVERYYN           VARCHAR2(10),             -- 상태
-    YE_REQQTY            NUMBER(18,3),             -- 청구수량
-    YE_DELIVERYQTY       NUMBER(18,3),             -- 택배수량
-    YE_RTNQTY            NUMBER(18,3),             -- 반납수량
-    TRANS_COMP_DT        VARCHAR2(20),             -- 이체완료시간 (EMS 원문)
-    YE_DELIVERY_DT       VARCHAR2(20),             -- 택배완료시간 (EMS 원문)
+    YE_REQQTY            NUMBER,                   -- 청구수량
+    YE_DELIVERYQTY       NUMBER,                   -- 택배수량
+    YE_RTNQTY            NUMBER,                   -- 반납수량
+    TRANS_COMP_DT        DATE,                     -- 이체완료시간
+    YE_DELIVERY_DT       DATE,                     -- 택배완료시간
     YE_RTNREJDESC        VARCHAR2(1000),           -- 변동사유
     YE_RTNDESCRIPTION    VARCHAR2(1000),           -- 반납사유
     EXCESSIVE_ASK_REASON VARCHAR2(1000),           -- 상세사유
-    CREATE_DT            DATE DEFAULT SYSDATE,     -- 최초 생성일시
-    ETL_DT               DATE DEFAULT SYSDATE,     -- 최종 적재일시
+    CREATE_DT            TIMESTAMP(6) DEFAULT SYSTIMESTAMP, -- 최초 생성일시
+    ETL_DT               TIMESTAMP(6) DEFAULT SYSTIMESTAMP, -- 최종 적재일시
     CONSTRAINT PK_STOCK_FU_FCT PRIMARY KEY (FOLLOWUP_ID),
     CONSTRAINT FK_STOCK_FU_01 FOREIGN KEY (PARTREQ_OID) REFERENCES STOCK_NEW_FCT (PARTREQ_OID)
 );
@@ -122,13 +124,13 @@ CREATE TABLE STOCK_MAPPED_FCT (
     PI_TWER              VARCHAR2(10),             -- To Plant
     PI_TLGO              VARCHAR2(10),             -- To Storage Location
     PI_MATNR             VARCHAR2(40),             -- Material Number
-    PI_MENGE             NUMBER(18,3),             -- Purchase Order Quantity
+    PI_MENGE             NUMBER,                   -- Purchase Order Quantity
     PI_BWTAR             VARCHAR2(10),             -- Valuation Type
     PI_EKGRP             VARCHAR2(10),             -- Purchase Group
     PI_EKORG             VARCHAR2(10),             -- Purchasing Organization
     PI_ZZPURCHASER_ID    VARCHAR2(30),             -- Purchaser
-    CREATE_DT            DATE DEFAULT SYSDATE,
-    ETL_DT               DATE DEFAULT SYSDATE,
+    CREATE_DT            TIMESTAMP(6) DEFAULT SYSTIMESTAMP,
+    ETL_DT               TIMESTAMP(6) DEFAULT SYSTIMESTAMP,
     CONSTRAINT PK_STOCK_MAPPED_FCT PRIMARY KEY (PROCESS_ID),
     CONSTRAINT FK_STOCK_MAPPED_01 FOREIGN KEY (PARTREQ_OID) REFERENCES STOCK_NEW_FCT (PARTREQ_OID),
     CONSTRAINT FK_STOCK_MAPPED_02 FOREIGN KEY (FOLLOWUP_ID) REFERENCES STOCK_FU_FCT (FOLLOWUP_ID)
@@ -152,8 +154,8 @@ CREATE TABLE STOCK_PROCESS_FCT (
     RESULT_MSG           VARCHAR2(4000),           -- 외부 응답메시지
     AGENT_REJT_REASON    VARCHAR2(4000),           -- Agent 작성 사유 (REJECTED: 반려사유, ERROR/UNKNOWN: ERROR 문구, ERROR_CONFIRMED: ERROR_CONFIRMED 문구. 후속처리 건은 IF-03 전송 없이 상태 이력에만 저장)
     AGENT_ERR_CD         VARCHAR2(30),             -- Agent 분류 오류 코드 (STATUS_CD=ERROR / UNKNOWN 이력에 저장, STOCK_MSG_MAP_MST MSG_TYPE_CD='ERROR_CD')
-    CREATE_DT            DATE DEFAULT SYSDATE,
-    ETL_DT               DATE DEFAULT SYSDATE,
+    CREATE_DT            TIMESTAMP(6) DEFAULT SYSTIMESTAMP,
+    ETL_DT               TIMESTAMP(6) DEFAULT SYSTIMESTAMP,
     CONSTRAINT PK_STOCK_PROCESS_FCT PRIMARY KEY (LOG_ID),
     CONSTRAINT FK_STOCK_PROCESS_01 FOREIGN KEY (PROCESS_ID)  REFERENCES STOCK_MAPPED_FCT (PROCESS_ID),
     CONSTRAINT FK_STOCK_PROCESS_02 FOREIGN KEY (PARTREQ_OID) REFERENCES STOCK_NEW_FCT (PARTREQ_OID),
@@ -172,14 +174,14 @@ CREATE TABLE STOCK_RESTORE_FCT (
     FOLLOWUP_ID          VARCHAR2(50)   NOT NULL,  -- 후속처리 식별키 (STOCK_MAPPED_FCT.FOLLOWUP_ID)
     PROCESS_ID           VARCHAR2(30)   NOT NULL,  -- 처리 ID (STOCK_MAPPED_FCT.PROCESS_ID)
     PARTREQ_OID          VARCHAR2(50)   NOT NULL,  -- EMS 식별키 (STOCK_MAPPED_FCT.PARTREQ_OID)
-    TRANS_QTY            NUMBER(18,3),             -- 이동수량 (역이체 수량)
+    TRANS_QTY            NUMBER,                   -- 이동수량 (역이체 수량)
     TO_BIN               VARCHAR2(50),             -- To Bin
     TO_BASKET            VARCHAR2(50),             -- To Basket
     TRANS_COST           NUMBER(18,4),             -- 이체단가
     TO_SITEID            VARCHAR2(30),             -- To 사업장 (SITEID) : STOCK_NEW_FCT.LOCATION 과 매핑되는 STOCK_CODE_MAP_MST.GEMS_TO_SITEID
     TRANS_REQBY_NM       VARCHAR2(100),            -- 이체요청자
-    CREATE_DT            DATE DEFAULT SYSDATE,     -- 최초 생성일시
-    ETL_DT               DATE DEFAULT SYSDATE,     -- 최종 적재일시
+    CREATE_DT            TIMESTAMP(6) DEFAULT SYSTIMESTAMP, -- 최초 생성일시
+    ETL_DT               TIMESTAMP(6) DEFAULT SYSTIMESTAMP, -- 최종 적재일시
     CONSTRAINT PK_STOCK_RESTORE_FCT PRIMARY KEY (FOLLOWUP_ID),
     CONSTRAINT FK_STOCK_RESTORE_01 FOREIGN KEY (FOLLOWUP_ID) REFERENCES STOCK_FU_FCT (FOLLOWUP_ID),
     CONSTRAINT FK_STOCK_RESTORE_02 FOREIGN KEY (PROCESS_ID)  REFERENCES STOCK_MAPPED_FCT (PROCESS_ID),
@@ -214,8 +216,8 @@ INSERT INTO STOCK_AGENT_LOCK (LOCK_NM) VALUES ('TRANSFER_FOLLOWUP');
 CREATE TABLE STOCK_FIELD_MAP_MST (
     ERP_FIELD_NM         VARCHAR2(50)   NOT NULL,  -- ERP 요청 필드명
     GEMS_FIELD_NM        VARCHAR2(50)   NOT NULL,  -- EMS 원본 필드명 (STOCK_NEW_FCT 컬럼명)
-    CREATE_DT            DATE DEFAULT SYSDATE,
-    ETL_DT               DATE DEFAULT SYSDATE,
+    CREATE_DT            TIMESTAMP(6) DEFAULT SYSTIMESTAMP,
+    ETL_DT               TIMESTAMP(6) DEFAULT SYSTIMESTAMP,
     CONSTRAINT PK_STOCK_FIELD_MAP_MST PRIMARY KEY (ERP_FIELD_NM)
 );
 
@@ -245,8 +247,8 @@ CREATE TABLE STOCK_MSG_MAP_MST (
     MSG_TYPE_CD          VARCHAR2(20)   NOT NULL,  -- 메시지 유형
     MSG_CD               VARCHAR2(50)   NOT NULL,  -- 메시지 코드
     MSG_TEXT             VARCHAR2(1000),           -- 메시지 문구
-    CREATE_DT            DATE DEFAULT SYSDATE,
-    ETL_DT               DATE DEFAULT SYSDATE,
+    CREATE_DT            TIMESTAMP(6) DEFAULT SYSTIMESTAMP,
+    ETL_DT               TIMESTAMP(6) DEFAULT SYSTIMESTAMP,
     CONSTRAINT PK_STOCK_MSG_MAP_MST PRIMARY KEY (MSG_TYPE_CD, MSG_CD)
 );
 
@@ -268,7 +270,7 @@ COMMENT ON COLUMN STOCK_NEW_FCT.BINNUM IS 'BINNUM';
 COMMENT ON COLUMN STOCK_NEW_FCT.BASKET IS '선반코드';
 COMMENT ON COLUMN STOCK_NEW_FCT.LASTCODE IS '단가';
 COMMENT ON COLUMN STOCK_NEW_FCT.STATUS_NM IS '이체상태';
-COMMENT ON COLUMN STOCK_NEW_FCT.TRANS_REQ_DT IS '이체요청시간 (EMS 원문)';
+COMMENT ON COLUMN STOCK_NEW_FCT.TRANS_REQ_DT IS '이체요청시간';
 COMMENT ON COLUMN STOCK_NEW_FCT.TO_SITEID IS 'To 사업장 코드';
 COMMENT ON COLUMN STOCK_NEW_FCT.TO_SITEID_NM IS 'To 사업장';
 COMMENT ON COLUMN STOCK_NEW_FCT.TRANS_LINE IS '이체라인';
@@ -278,12 +280,12 @@ COMMENT ON COLUMN STOCK_NEW_FCT.TRANS_QTY IS '요청수량';
 COMMENT ON COLUMN STOCK_NEW_FCT.TO_BIN IS 'To Bin (원복 시 EMS 로 보내는 변경 Bin)';
 COMMENT ON COLUMN STOCK_NEW_FCT.TO_BASKET IS 'To Basket';
 COMMENT ON COLUMN STOCK_NEW_FCT.TRANS_COST IS '이체단가';
-COMMENT ON COLUMN STOCK_NEW_FCT.MAXREC_DT IS '최종입고일 (EMS 원문)';
+COMMENT ON COLUMN STOCK_NEW_FCT.MAXREC_DT IS '최종입고일';
 COMMENT ON COLUMN STOCK_NEW_FCT.REQNUM IS '청구번호';
 COMMENT ON COLUMN STOCK_NEW_FCT.WONO IS 'WO 번호';
 COMMENT ON COLUMN STOCK_NEW_FCT.TRANS_REQBY_NM IS '이체요청자';
 COMMENT ON COLUMN STOCK_NEW_FCT.TRANS_REJT_REASON IS '반려사유';
-COMMENT ON COLUMN STOCK_NEW_FCT.TRANS_DT IS '이체완료시간 (EMS 원문)';
+COMMENT ON COLUMN STOCK_NEW_FCT.TRANS_DT IS '이체완료시간';
 COMMENT ON COLUMN STOCK_NEW_FCT.EXEC_TYPE_CD IS '실행유형 코드 (BATCH / MANUAL 즉시 실행, 챗봇 요청 시 MANUAL)';
 COMMENT ON COLUMN STOCK_NEW_FCT.CREATE_DT IS '최초 생성일시';
 COMMENT ON COLUMN STOCK_NEW_FCT.ETL_DT IS '최종 적재일시';
@@ -296,8 +298,8 @@ COMMENT ON COLUMN STOCK_FU_FCT.DELIVERYYN IS '상태';
 COMMENT ON COLUMN STOCK_FU_FCT.YE_REQQTY IS '청구수량';
 COMMENT ON COLUMN STOCK_FU_FCT.YE_DELIVERYQTY IS '택배수량';
 COMMENT ON COLUMN STOCK_FU_FCT.YE_RTNQTY IS '반납수량';
-COMMENT ON COLUMN STOCK_FU_FCT.TRANS_COMP_DT IS '이체완료시간 (EMS 원문)';
-COMMENT ON COLUMN STOCK_FU_FCT.YE_DELIVERY_DT IS '택배완료시간 (EMS 원문)';
+COMMENT ON COLUMN STOCK_FU_FCT.TRANS_COMP_DT IS '이체완료시간';
+COMMENT ON COLUMN STOCK_FU_FCT.YE_DELIVERY_DT IS '택배완료시간';
 COMMENT ON COLUMN STOCK_FU_FCT.YE_RTNREJDESC IS '변동사유';
 COMMENT ON COLUMN STOCK_FU_FCT.YE_RTNDESCRIPTION IS '반납사유';
 COMMENT ON COLUMN STOCK_FU_FCT.EXCESSIVE_ASK_REASON IS '상세사유';

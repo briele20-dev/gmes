@@ -52,6 +52,10 @@ public final class TransferConst {
     public static final List<String> NEW_NUMBER_FIELDS = Collections.unmodifiableList(Arrays.asList(
             CURBAL, REQUEST_CURBAL, LINE_INV, LASTCODE, TRANS_QTY, TRANS_COST));
 
+    /** STOCK_NEW_FCT 의 EMS 일시 컬럼 (DATE) */
+    public static final List<String> NEW_DATETIME_FIELDS = Collections.unmodifiableList(Arrays.asList(
+            TRANS_REQ_DT, TRANS_DT, MAXREC_DT));
+
     /* =====================================================================
      * 1-2. STOCK_FU_FCT 재고이체 후속 팩트 테이블 (5번 IF 응답 필드명)
      *      PARTREQ_OID, PROCESS_TYPE_CD 는 공통 키 사용
@@ -70,6 +74,10 @@ public final class TransferConst {
     /** STOCK_FU_FCT 의 Number 타입 컬럼 */
     public static final List<String> FU_NUMBER_FIELDS = Collections.unmodifiableList(Arrays.asList(
             YE_REQQTY, YE_DELIVERYQTY, YE_RTNQTY));
+
+    /** STOCK_FU_FCT 의 EMS 일시 컬럼 (DATE) */
+    public static final List<String> FU_DATETIME_FIELDS = Collections.unmodifiableList(Arrays.asList(
+            TRANS_COMP_DT, YE_DELIVERY_DT));
 
     /* ===== Agent 계산 필드 (테이블 컬럼 아님, 필드 매핑의 원천값으로 사용 가능) ===== */
     public static final String AVAIL_STOCK_QTY = "AVAIL_STOCK_QTY"; // 가용재고 = 총재고 - 라인재고

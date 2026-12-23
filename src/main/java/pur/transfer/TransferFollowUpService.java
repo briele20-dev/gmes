@@ -443,12 +443,13 @@ public class TransferFollowUpService {
         return mapped;
     }
 
-    /** STOCK_FU_FCT 적재용 : Number 컬럼 BigDecimal 변환 + 후속처리 키 */
+    /** STOCK_FU_FCT 적재용 : Number 컬럼 BigDecimal, 일시 컬럼 Timestamp 변환 + 후속처리 키 */
     private static Map<String, Object> normalizeFu(Map<String, Object> item, String followupId, String processType) {
         Map<String, Object> fuRow = new HashMap<String, Object>(item);
         for (String k : FU_NUMBER_FIELDS) {
             fuRow.put(k, toDecimalOrNull(item.get(k)));
         }
+        convertDateTimes(fuRow, FU_DATETIME_FIELDS);
         fuRow.put(FOLLOWUP_ID, followupId);
         fuRow.put(PROCESS_TYPE_CD, processType);
         return fuRow;

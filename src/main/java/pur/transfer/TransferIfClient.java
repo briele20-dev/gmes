@@ -3,6 +3,7 @@ package pur.transfer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -36,6 +37,17 @@ public class TransferIfClient {
     @Value("${transfer.if.ems.path.request-list:/if/transfer/request-list}")
     private String pathRequestList;      // 1. 재고 이체 청구목록 조회
 
+    // [TEMP] 1번 IF 요청 필드 siteid (EMS 연동 확정 후 삭제). 요청 본문이 생겨 기본 메서드를 POST 로 한다.
+    @Value("${transfer.temp.request-siteid:PU10, PU40, P1C4, P1C5, PU30}")
+    private String tempRequestSiteid;
+
+    @Value("${transfer.temp.request-list-method:POST}")
+    private String tempRequestListMethod;
+
+    // 2번(이체승인), 3번(이체반려) IF 요청의 userid
+    @Value("${transfer.if.ems.userid:Nanoaxis}")
+    private String emsUserid;
+
     @Value("${transfer.if.ems.path.approve:/if/transfer/approve}")
     private String pathApprove;          // 2. To Bin 변경 및 이체승인
 
@@ -64,10 +76,15 @@ public class TransferIfClient {
     }
 
     /* =========================================================
-     * 1. 재고 이체 청구목록 조회 (request 없음)
+     * 1. 재고 이체 청구목록 조회
+     *    요청 : {"siteid": "PU10, PU40, P1C4, P1C5, PU30"}  [TEMP] 임시 요청 필드 (추후 삭제)
      * ========================================================= */
     public List<Map<String, Object>> getTransferRequestList() {
-        Object body = call(emsBaseUrl + pathRequestList, HttpMethod.GET, null);
+        // [TEMP] siteid 임시 요청 필드 (추후 삭제 : 아래 4줄과 위의 tempRequest* 필드, transfer.temp.* 설정)
+        Map<String, Object> req = new HashMap<String, Object>();
+        req.put("siteid", tempRequestSiteid);
+        HttpMethod method = "GET".equalsIgnoreCase(tempRequestListMethod) ? HttpMethod.GET : HttpMethod.POST;
+        Object body = call(emsBaseUrl + pathRequestList, method, req);
         return toList(body);
     }
 
@@ -76,19 +93,25 @@ public class TransferIfClient {
      * ========================================================= */
     /**
      * 요청 : TransferConst.BIN_REQUEST_FIELDS (To Bin 은 세 번째 자리를 8 로 바꾼 값)
+     *       + siteid (= TO_SITEID), userid (= "Nanoaxis")
      * 응답 : 처리 성공 여부(RESULT_CD), 오류 메시지(RESULT_MSG)
      */
     public Map<String, Object> approveTransfer(Map<String, Object> req) {
-        return toMap(call(emsBaseUrl + pathApprove, HttpMethod.POST, req));
+        Map<String, Object> body = new LinkedHashMap<String, Object>(req);
+        body.put("siteid", req.get(TransferConst.TO_SITEID));
+        body.put("userid", emsUserid);
+        return toMap(call(emsBaseUrl + pathApprove, HttpMethod.POST, body));
     }
 
     /* =========================================================
      * 3. 이체 반려 요청 : 반려사유를 EMS 반려사유 필드(TRANS_REJT_REASON)에 담아 보낸다
      * ========================================================= */
-    public Map<String, Object> rejectTransfer(String partreqOid, String rejectReason) {
-        Map<String, Object> req = new HashMap<String, Object>();
+    public Map<String, Object> rejectTransfer(String partreqOid, String toSiteid, String rejectReason) {
+        Map<String, Object> req = new LinkedHashMap<String, Object>();
         req.put(TransferConst.PARTREQ_OID, partreqOid);
         req.put(TransferConst.TRANS_REJT_REASON, rejectReason);
+        req.put("siteid", toSiteid);      // = TO_SITEID
+        req.put("userid", emsUserid);
         return toMap(call(emsBaseUrl + pathReject, HttpMethod.POST, req));
     }
 

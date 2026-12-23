@@ -37,9 +37,9 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 
 | 번호 | IF | 방향 | 호출 시점 | 메서드 | 보내는 값 |
 |---|---|---|---|---|---|
-| 1 | 재고 이체 청구목록 조회 | Agent → EMS | 수동 실행 (수신 후 중복 검증, 5.2-1) | `getTransferRequestList()` | 없음 |
-| 2 | To Bin 변경 및 이체승인 | Agent → EMS | ERP 재고 이체 성공 후 | `approveTransfer()` | Bin 요청 필드 (아래) |
-| 3 | 이체 반려 요청 | Agent → EMS | 반려 발생 시 | `rejectTransfer()` | PARTREQ_OID, TRANS_REJT_REASON(반려사유) |
+| 1 | 재고 이체 청구목록 조회 | Agent → EMS | 수동 실행 (수신 후 중복 검증, 5.2-1) | `getTransferRequestList()` | `siteid` ("PU10, PU40, P1C4, P1C5, PU30", [TEMP] 임시 요청 필드, 추후 삭제) |
+| 2 | To Bin 변경 및 이체승인 | Agent → EMS | ERP 재고 이체 성공 후 | `approveTransfer()` | Bin 요청 필드 (아래) + `siteid`(=TO_SITEID), `userid`("Nanoaxis") |
+| 3 | 이체 반려 요청 | Agent → EMS | 반려 발생 시 | `rejectTransfer()` | PARTREQ_OID, TRANS_REJT_REASON(반려사유), `siteid`(=TO_SITEID), `userid`("Nanoaxis") |
 | 4 | EMS 재고 원복 요청 | Agent → EMS | 반품, 택배 0수량 건의 ERP 재고 역이체 성공 후, `STOCK_RESTORE_FCT` 적재 후 | `restoreToBin()` | Bin 요청 필드 (아래) |
 | 5 | 후속처리(반품, 택배 0건) 대상 조회 | Agent → EMS | 1분 주기 | `getFollowUpTargets()` | 없음 |
 | 6 | Agent 처리상태 입력 요청 | (사용안함, 주석 처리)  Agent → EMS | 상태 이력(STOCK_PROCESS_FCT) 등록/갱신 시 (5.5-1) | `sendAgentStatus()` | PARTREQ_OID, AGENT_STATUS(P 처리중 / Y 처리완료 / F 처리실패) |
@@ -55,6 +55,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | TO_BASKET, TRANS_COST, TO_SITEID, LOCATION, TRANS_REQBY_NM | To Basket, 이체단가, 이체사업장, 창고, 이체요청자 | `STOCK_NEW_FCT` 값 | 원이체 `STOCK_NEW_FCT` 값 |
 
 - To Bin 변경 규칙: `-`로 나눈 세 번째 자리 값을 `8`로 바꿉니다. 예) `TB-01-1-55` → `TB-01-8-55`. 세 번째 자리가 없으면 그 단계는 ERROR입니다.
+- 1번 IF는 요청 본문(`siteid`)이 생겨 기본 HTTP 메서드를 POST로 보냅니다 (`transfer.temp.request-list-method`, GET이면 본문 없이 호출). `siteid` 값은 `transfer.temp.request-siteid`, 2·3번의 `userid`는 `transfer.if.ems.userid`로 바꿉니다. 3번의 `siteid`는 `STOCK_NEW_FCT.TO_SITEID`를 조회해 넣습니다.
 - 응답의 처리 성공 여부는 `RESULT_CD`, 오류 메시지는 `RESULT_MSG`로 받는다고 가정했습니다.
 
 - `RestTemplate`으로 JSON을 주고받습니다. 연결 타임아웃은 5초, 응답 타임아웃은 30초입니다.
@@ -100,6 +101,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
   - TO_SITEID: `STOCK_NEW_FCT.LOCATION`과 같은 `GEMS_LOCATION`을 가진 `STOCK_CODE_MAP_MST.GEMS_TO_SITEID` 코드. 매핑이 없거나 값이 여러 개면 적재 실패로 보고 IF-04를 보내지 않습니다(마스터를 고치면 다음 실행 때 다시 처리).
   - TO_BASKET, TRANS_COST, TRANS_REQBY_NM: 원이체 `STOCK_NEW_FCT` 값
 - `STOCK_CODE_MAP_MST`는 CREATE_DT/ETL_DT 대신 REGR_ID, REG_DTTM, MODR_ID, MOD_DTTM 을 씁니다(마스터 등록자와 수정자 관리용, Agent는 읽기만 합니다).
+- 컬럼 타입 기준: `CREATE_DT`, `ETL_DT`는 TIMESTAMP(6), 그 외 일시(`TRANS_REQ_DT`, `TRANS_DT`, `MAXREC_DT`, `TRANS_COMP_DT`, `YE_DELIVERY_DT`)는 DATE(초 단위), 수량·재고는 NUMBER입니다. 이미 만든 테이블은 `db/STOCK_TRANSFER_ALTER_TYPE.sql`로 바꿉니다. 이전 버전 스크립트로 이미 TIMESTAMP(6)으로 바꾼 DB는 `db/STOCK_TRANSFER_ALTER_DATE.sql`을 실행합니다.
 - 1번 IF 응답 필드는 `STOCK_NEW_FCT` 컬럼과 같습니다(`PROCESS_TYPE_CD`는 Agent가 `NEW_TRANSFER`로 채웁니다).
 
 **채번**
@@ -356,6 +358,7 @@ ERP 이체(신규이체)와 ERP 역이체(후속처리)가 위 표의 "반려 �
 - `STOCK_NEW_FCT`의 Number 컬럼(`NEW_NUMBER_FIELDS`: CURBAL, REQUEST_CURBAL, LINE_INV, LASTCODE, TRANS_QTY, TRANS_COST)은 적재 전에 `BigDecimal`로 정규화합니다. 값이 없으면 null을 그대로 둡니다.
 - 계산할 때 null이나 빈 값은 0으로 봅니다. `"1,000"`처럼 쉼표가 있는 문자열도 처리합니다.
 - `double`로 계산하면 소수점 오차가 생길 수 있어 `BigDecimal`을 씁니다.
+- 일시 컬럼(`NEW_DATETIME_FIELDS`: TRANS_REQ_DT, TRANS_DT, MAXREC_DT / `FU_DATETIME_FIELDS`: TRANS_COMP_DT, YE_DELIVERY_DT)은 적재 전에 `Timestamp`로 바꿉니다(DATE 컬럼이라 초 미만은 버립니다). 해석할 수 없는 값은 경고 로그에 원문을 남기고 NULL로 적재하며, 이체 처리는 계속합니다.
 
 ### 5.8 트랜잭션
 
@@ -473,7 +476,7 @@ GEMS_RESTORE             4번 IF: EMS 재고 원복 요청 (STOCK_RESTORE_FCT �
 | `selectFieldMapList` / `selectMessage` | 필드 매핑, 메시지 마스터 조회 |
 | `selectCodeMapByLocation` / `selectCodeMapBySiteid` | 코드 매핑 조회 (From 창고 코드 / To 사업장 코드 각각) |
 
-Oracle은 null 값을 바인딩할 때 타입을 지정하지 않으면 오류가 날 수 있어서 모든 파라미터에 `jdbcType`을 지정했습니다.
+파라미터에는 `jdbcType`을 지정하지 않습니다. MyBatis 기본값(`jdbcTypeForNull=OTHER`)이면 Oracle에서 null 바인딩 시 `부적합한 열 유형: 1111`(ORA-17004) 오류가 나므로, 실제 프로젝트의 MyBatis 설정에 `jdbcTypeForNull=NULL`이 있어야 합니다.
 
 프로젝트 SqlSession은 파라미터를 `p`(요청 파라미터)와 `g`(공통 정보)로 감싸서 넘기므로, 모든 파라미터는 `#{p.PARTREQ_OID}`처럼 `p.`를 붙여 참조합니다. `selectKey`의 `keyProperty`도 `p.LOG_ID`입니다. 이 형태로 쓰지 않으면 `Parameter 'XXX' not found. Available parameters are [p, g]` 오류가 납니다.
 
@@ -647,7 +650,7 @@ H2는 Oracle과 완전히 같지 않으므로 운영 반영 전에 실제 Oracle
 - **부분이체 없음**: 전량 이체만 처리합니다. 가용재고가 요청수량보다 적으면 반려합니다. `PI_MENGE`는 요청수량(`TRANS_QTY`)을 그대로 보냅니다.
 - **코드 매핑 PK**: `STOCK_CODE_MAP_MST`의 PK는 (`GEMS_LOCATION`, `GEMS_TO_SITEID`, `ERP_PLANT`, `ERP_SL`)입니다. 같은 코드가 여러 행에 있어도 ERP 값이 같으면 1건으로 보고, 값이 다르면 ERROR입니다.
 - **기승인 건 중복 반려**: 승인 완료된 건이 다시 들어오면 반려를 보냅니다. EMS가 같은 OID의 승인을 취소하는지 확인이 필요합니다.
-- **날짜 필드 형식**: `TRANS_REQ_DT`, `TRANS_DT`, `MAXREC_DT`, `TRANS_COMP_DT`, `YE_DELIVERY_DT`는 형식을 몰라 문자열(VARCHAR2(20))로 저장합니다.
+- **날짜 필드 형식**: EMS가 보내는 형식이 확정되지 않아 `yyyyMMdd[HHmm[ss]]`, `yyyy-MM-dd HH:mm:ss[.SSSSSS]`, ISO 8601(시간대 포함)을 모두 받습니다.
 - **To 사업장 코드 매핑 키**: `STOCK_NEW_FCT.TO_SITEID`(코드)로 `STOCK_CODE_MAP_MST.GEMS_TO_SITEID`를 조회합니다. `TO_SITEID_NM`(이름)은 조회에 쓰지 않습니다.
 - **PROCESS_TYPE_CD**: `STOCK_NEW_FCT`에는 EMS 응답값 대신 Agent가 `NEW_TRANSFER`를 채웁니다.
 - **STOCK_PROCESS_FCT.PROCESS_ID FK**: `STOCK_MAPPED_FCT.PROCESS_ID`를 참조하는 것으로 해석했습니다. 그래서 헤더 행을 이력보다 먼저 만듭니다.
