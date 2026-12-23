@@ -101,7 +101,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
   - TO_SITEID: `STOCK_NEW_FCT.LOCATION`과 같은 `GEMS_LOCATION`을 가진 `STOCK_CODE_MAP_MST.GEMS_TO_SITEID` 코드. 매핑이 없거나 값이 여러 개면 적재 실패로 보고 IF-04를 보내지 않습니다(마스터를 고치면 다음 실행 때 다시 처리).
   - TO_BASKET, TRANS_COST, TRANS_REQBY_NM: 원이체 `STOCK_NEW_FCT` 값
 - `STOCK_CODE_MAP_MST`는 CREATE_DT/ETL_DT 대신 REGR_ID, REG_DTTM, MODR_ID, MOD_DTTM 을 씁니다(마스터 등록자와 수정자 관리용, Agent는 읽기만 합니다).
-- 컬럼 타입 기준: `CREATE_DT`, `ETL_DT`, `TRANS_REQ_DT`, `TRANS_DT`, `TRANS_COMP_DT`, `YE_DELIVERY_DT`는 TIMESTAMP(6), `MAXREC_DT`는 DATE, 수량·재고는 NUMBER입니다. 이미 만든 테이블은 `db/STOCK_TRANSFER_ALTER_TYPE.sql`로 바꿉니다.
+- 컬럼 타입 기준: `CREATE_DT`, `ETL_DT`는 TIMESTAMP(6), 그 외 일시(`TRANS_REQ_DT`, `TRANS_DT`, `MAXREC_DT`, `TRANS_COMP_DT`, `YE_DELIVERY_DT`)는 DATE(초 단위), 수량·재고는 NUMBER입니다. 이미 만든 테이블은 `db/STOCK_TRANSFER_ALTER_TYPE.sql`로 바꿉니다. 이전 버전 스크립트로 이미 TIMESTAMP(6)으로 바꾼 DB는 `db/STOCK_TRANSFER_ALTER_DATE.sql`을 실행합니다.
 - 1번 IF 응답 필드는 `STOCK_NEW_FCT` 컬럼과 같습니다(`PROCESS_TYPE_CD`는 Agent가 `NEW_TRANSFER`로 채웁니다).
 
 **채번**
@@ -358,7 +358,7 @@ ERP 이체(신규이체)와 ERP 역이체(후속처리)가 위 표의 "반려 �
 - `STOCK_NEW_FCT`의 Number 컬럼(`NEW_NUMBER_FIELDS`: CURBAL, REQUEST_CURBAL, LINE_INV, LASTCODE, TRANS_QTY, TRANS_COST)은 적재 전에 `BigDecimal`로 정규화합니다. 값이 없으면 null을 그대로 둡니다.
 - 계산할 때 null이나 빈 값은 0으로 봅니다. `"1,000"`처럼 쉼표가 있는 문자열도 처리합니다.
 - `double`로 계산하면 소수점 오차가 생길 수 있어 `BigDecimal`을 씁니다.
-- 일시 컬럼(`NEW_DATETIME_FIELDS`: TRANS_REQ_DT, TRANS_DT, MAXREC_DT / `FU_DATETIME_FIELDS`: TRANS_COMP_DT, YE_DELIVERY_DT)은 적재 전에 `Timestamp`로 바꿉니다. 해석할 수 없는 값은 경고 로그에 원문을 남기고 NULL로 적재하며, 이체 처리는 계속합니다.
+- 일시 컬럼(`NEW_DATETIME_FIELDS`: TRANS_REQ_DT, TRANS_DT, MAXREC_DT / `FU_DATETIME_FIELDS`: TRANS_COMP_DT, YE_DELIVERY_DT)은 적재 전에 `Timestamp`로 바꿉니다(DATE 컬럼이라 초 미만은 버립니다). 해석할 수 없는 값은 경고 로그에 원문을 남기고 NULL로 적재하며, 이체 처리는 계속합니다.
 
 ### 5.8 트랜잭션
 

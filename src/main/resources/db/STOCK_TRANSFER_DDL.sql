@@ -1,8 +1,8 @@
 -- =====================================================================
 -- 재고이체 Agent 테이블 (Oracle)
 -- 컬럼 길이/타입은 예시. EMS/ERP 실제 규격에 맞게 조정.
--- 타입 기준 : CREATE_DT, ETL_DT, TRANS_REQ_DT, TRANS_DT, TRANS_COMP_DT, YE_DELIVERY_DT = TIMESTAMP(6) / MAXREC_DT = DATE / 수량, 재고 = NUMBER
--- 기존 DB 변경 : STOCK_TRANSFER_ALTER_TYPE.sql
+-- 타입 기준 : CREATE_DT, ETL_DT = TIMESTAMP(6) / 그 외 일시(TRANS_REQ_DT, TRANS_DT, MAXREC_DT, TRANS_COMP_DT, YE_DELIVERY_DT) = DATE / 수량, 재고 = NUMBER
+-- 기존 DB 변경 : STOCK_TRANSFER_ALTER_TYPE.sql (이미 TIMESTAMP(6) 으로 바꾼 DB 는 STOCK_TRANSFER_ALTER_DATE.sql)
 --
 -- 테이블 (생성 순서 = 부모 -> 자식)
 --   1. STOCK_NEW_FCT        재고이체 신규 팩트 (1번 IF 응답 적재)
@@ -62,7 +62,7 @@ CREATE TABLE STOCK_NEW_FCT (
     BASKET               VARCHAR2(50),             -- 선반코드
     LASTCODE             NUMBER(18,4),             -- 단가
     STATUS_NM            VARCHAR2(30),             -- 이체상태
-    TRANS_REQ_DT         TIMESTAMP(6),             -- 이체요청시간
+    TRANS_REQ_DT         DATE,                     -- 이체요청시간
     TO_SITEID            VARCHAR2(30),             -- To 사업장 코드
     TO_SITEID_NM         VARCHAR2(30),             -- To 사업장
     TRANS_LINE           VARCHAR2(50),             -- 이체라인
@@ -77,7 +77,7 @@ CREATE TABLE STOCK_NEW_FCT (
     WONO                 VARCHAR2(50),             -- WO 번호
     TRANS_REQBY_NM       VARCHAR2(100),            -- 이체요청자
     TRANS_REJT_REASON    VARCHAR2(1000),           -- 반려사유
-    TRANS_DT             TIMESTAMP(6),             -- 이체완료시간
+    TRANS_DT             DATE,                     -- 이체완료시간
     EXEC_TYPE_CD         VARCHAR2(10),             -- 실행유형 코드 (BATCH / MANUAL 즉시 실행, 챗봇 요청 시 MANUAL)
     CREATE_DT            TIMESTAMP(6) DEFAULT SYSTIMESTAMP, -- 최초 생성일시
     ETL_DT               TIMESTAMP(6) DEFAULT SYSTIMESTAMP, -- 최종 적재일시
@@ -98,8 +98,8 @@ CREATE TABLE STOCK_FU_FCT (
     YE_REQQTY            NUMBER,                   -- 청구수량
     YE_DELIVERYQTY       NUMBER,                   -- 택배수량
     YE_RTNQTY            NUMBER,                   -- 반납수량
-    TRANS_COMP_DT        TIMESTAMP(6),             -- 이체완료시간
-    YE_DELIVERY_DT       TIMESTAMP(6),             -- 택배완료시간
+    TRANS_COMP_DT        DATE,                     -- 이체완료시간
+    YE_DELIVERY_DT       DATE,                     -- 택배완료시간
     YE_RTNREJDESC        VARCHAR2(1000),           -- 변동사유
     YE_RTNDESCRIPTION    VARCHAR2(1000),           -- 반납사유
     EXCESSIVE_ASK_REASON VARCHAR2(1000),           -- 상세사유

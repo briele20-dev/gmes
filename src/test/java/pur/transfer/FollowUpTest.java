@@ -43,7 +43,7 @@ class FollowUpTest extends AbstractTransferTest {
     }
 
     @Test
-    @DisplayName("EMS 일시 문자열을 TIMESTAMP 컬럼에 적재하고, 해석할 수 없으면 NULL 로 두고 계속 처리한다")
+    @DisplayName("EMS 일시 문자열을 DATE 컬럼에 적재하고, 해석할 수 없으면 NULL 로 두고 계속 처리한다")
     void dateColumns() {
         originalDone("A1");
         Map<String, Object> r = followUp("A1", 50, 10);

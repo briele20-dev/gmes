@@ -52,7 +52,7 @@ public final class TransferConst {
     public static final List<String> NEW_NUMBER_FIELDS = Collections.unmodifiableList(Arrays.asList(
             CURBAL, REQUEST_CURBAL, LINE_INV, LASTCODE, TRANS_QTY, TRANS_COST));
 
-    /** STOCK_NEW_FCT 의 EMS 일시 컬럼 (TRANS_REQ_DT, TRANS_DT : TIMESTAMP(6), MAXREC_DT : DATE) */
+    /** STOCK_NEW_FCT 의 EMS 일시 컬럼 (DATE) */
     public static final List<String> NEW_DATETIME_FIELDS = Collections.unmodifiableList(Arrays.asList(
             TRANS_REQ_DT, TRANS_DT, MAXREC_DT));
 
@@ -75,7 +75,7 @@ public final class TransferConst {
     public static final List<String> FU_NUMBER_FIELDS = Collections.unmodifiableList(Arrays.asList(
             YE_REQQTY, YE_DELIVERYQTY, YE_RTNQTY));
 
-    /** STOCK_FU_FCT 의 EMS 일시 컬럼 (TIMESTAMP(6)) */
+    /** STOCK_FU_FCT 의 EMS 일시 컬럼 (DATE) */
     public static final List<String> FU_DATETIME_FIELDS = Collections.unmodifiableList(Arrays.asList(
             TRANS_COMP_DT, YE_DELIVERY_DT));
 
