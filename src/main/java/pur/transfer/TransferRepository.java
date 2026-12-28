@@ -270,21 +270,20 @@ public class TransferRepository {
     }
 
     /**
-     * STOCK_CODE_MAP_MST : EMS 창고 코드(GEMS_LOCATION) + 사업장 코드(GEMS_TO_SITEID) -> ERP 창고/사업장 (ERP_PLANT, ERP_SL).
-     * From, To 모두 이 조회를 쓴다. 중복 제거(DISTINCT)한 목록이므로 1건이 아니면 매핑이 없거나 모호한 것이다.
+     * STOCK_CODE_MAP_MST : EMS 창고 코드(GEMS_LOCATION) -> ERP_PLANT. From, To 창고 공용.
+     * 중복 제거(DISTINCT)한 목록이므로 1건이 아니면 매핑이 없거나 모호한 것이다.
      */
-    public List<Map<String, Object>> selectCodeMap(String gemsLocation, String gemsSiteid) {
+    public List<Map<String, Object>> selectErpPlantByLocation(String gemsLocation) {
         Map<String, Object> param = new HashMap<String, Object>();
         param.put(TransferConst.GEMS_LOCATION, gemsLocation);
-        param.put(TransferConst.GEMS_TO_SITEID, gemsSiteid);
-        return upperKeyList(sqlSession.selectList(NS + "selectCodeMap", param));
+        return upperKeyList(sqlSession.selectList(NS + "selectErpPlantByLocation", param));
     }
 
-    /** STOCK_CODE_MAP_MST : EMS From 창고 코드(GEMS_LOCATION) 와 매핑되는 사업장 코드(GEMS_TO_SITEID) (STOCK_RESTORE_FCT.TO_SITEID) */
-    public List<Map<String, Object>> selectToSiteidByLocation(String gemsLocation) {
+    /** STOCK_CODE_MAP_MST : EMS 사업장 코드(GEMS_TO_SITEID) -> ERP_SL. From, To 사업장 공용 (중복 제거한 목록) */
+    public List<Map<String, Object>> selectErpSlBySiteid(String gemsSiteid) {
         Map<String, Object> param = new HashMap<String, Object>();
-        param.put(TransferConst.GEMS_LOCATION, gemsLocation);
-        return upperKeyList(sqlSession.selectList(NS + "selectToSiteidByLocation", param));
+        param.put(TransferConst.GEMS_TO_SITEID, gemsSiteid);
+        return upperKeyList(sqlSession.selectList(NS + "selectErpSlBySiteid", param));
     }
 
     /** STOCK_MSG_MAP_MST 메시지 문구 */

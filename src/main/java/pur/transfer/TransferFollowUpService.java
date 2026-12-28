@@ -329,10 +329,13 @@ public class TransferFollowUpService {
             row.put(PARTREQ_OID, mapped.get(PARTREQ_OID));
             row.put(PROCESS_ID, mapped.get(PROCESS_ID));
             row.put(TRANS_QTY, qty);
-            // TO_SITEID : STOCK_NEW_FCT.LOCATION 과 매핑되는 STOCK_CODE_MAP_MST.GEMS_TO_SITEID (없거나 여러 개면 예외)
-            String location = str(newRow.get(LOCATION));
-            row.put(TO_SITEID, TransferService.pickCodeMap(
-                    repository.selectToSiteidByLocation(location), GEMS_LOCATION, location).get(GEMS_TO_SITEID));
+            // TO_SITEID : 역이체로 재고가 돌아가는 사업장 = 원이체의 From 사업장(REQUEST_SITEID)
+            // 컬럼 추가 전에 적재된 원이체는 값이 없다. ERP 역이체는 이미 끝났으므로 NULL 로 저장하고 원복은 계속한다
+            String requestSiteid = str(newRow.get(REQUEST_SITEID));
+            if (isBlank(requestSiteid)) {
+                LOG.warn("[FOLLOW-UP] 원이체 REQUEST_SITEID 없음 -> STOCK_RESTORE_FCT.TO_SITEID 를 NULL 로 저장 PARTREQ_OID={}", oid);
+            }
+            row.put(TO_SITEID, requestSiteid);
             // TO_BIN : 원복(IF-04) 때 보내는 변경 Bin (세 번째 자리 8). 변환 불가면 NULL 로 저장하고 원복 단계에서 오류 처리
             try {
                 row.put(TO_BIN, TransferStepSupport.toApprovalBin(str(newRow.get(TO_BIN))));

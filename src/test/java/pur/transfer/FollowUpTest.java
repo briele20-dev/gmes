@@ -82,6 +82,18 @@ class FollowUpTest extends AbstractTransferTest {
     }
 
     @Test
+    @DisplayName("원이체에 REQUEST_SITEID 가 없으면(컬럼 추가 전 적재분) TO_SITEID 를 NULL 로 저장하고 원복은 계속한다")
+    void restoreWithoutRequestSiteid() {
+        originalDone("A1");
+        jdbc.update("UPDATE STOCK_NEW_FCT SET REQUEST_SITEID = NULL WHERE PARTREQ_OID = 'A1'");
+        followUpList(followUp("A1", 50, 10));
+
+        assertThat(runFollowUp()).containsEntry("RESTORED", 1);
+        assertThat(IF.requests(RESTORE)).hasSize(1);
+        assertThat(count("SELECT COUNT(*) FROM STOCK_RESTORE_FCT WHERE PARTREQ_OID = 'A1' AND TO_SITEID IS NULL")).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("택배 0개 : 원이체 수량 전부를 역이체하고, 다시 와도 한 번만 처리한다")
     void zeroDelivery() {
         originalDone("A1");
@@ -147,13 +159,12 @@ class FollowUpTest extends AbstractTransferTest {
     void restoreFactFailThenRecover() {
         originalDone("A1");
         followUpList(followUp("A1", 50, 10));
-        jdbc.update("DELETE FROM STOCK_CODE_MAP_MST WHERE GEMS_LOCATION = 'WH01'");
+        jdbc.execute("ALTER TABLE STOCK_RESTORE_FCT RENAME TO STOCK_RESTORE_FCT_X");
 
         assertThat(runFollowUp()).containsEntry("ERROR", 1);
         assertThat(IF.requests(RESTORE)).isEmpty();
 
-        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
-                "WH01", "SL01", "1000", "1100");
+        jdbc.execute("ALTER TABLE STOCK_RESTORE_FCT_X RENAME TO STOCK_RESTORE_FCT");
         assertThat(runFollowUp()).containsEntry("RESUME", 1);
         assertThat(IF.requests(ERP)).hasSize(1);
         assertThat(IF.requests(RESTORE)).hasSize(1);

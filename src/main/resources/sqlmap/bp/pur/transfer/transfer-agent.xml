@@ -221,10 +221,11 @@
            AND PARTREQ_OID &lt;> #{p.PARTREQ_OID}
     </select>
 
-    <!-- 원이체 STOCK_NEW_FCT 행 : IF-04 To Bin 원복 요청 구성용 -->
+    <!-- 원이체 STOCK_NEW_FCT 행 : IF-04 To Bin 원복 요청, STOCK_RESTORE_FCT 적재용 -->
     <select id="selectStockNewByOid" parameterType="map" resultType="map">
         SELECT PARTREQ_OID
              , LOCATION
+             , REQUEST_SITEID
              , ITEMNUM
              , TO_SITEID
              , TRANS_QTY
@@ -578,22 +579,18 @@
           FROM STOCK_FIELD_MAP_MST
     </select>
 
-    <!-- 창고 코드(GEMS_LOCATION) + 사업장 코드(GEMS_TO_SITEID)로 ERP 창고/사업장 조회
-         From (LOCATION, REQUEST_SITEID) : PI_FWER(ERP_PLANT), PI_FLGO(ERP_SL)
-         To   (TO_LOCATION, TO_SITEID)   : PI_TWER(ERP_PLANT), PI_TLGO(ERP_SL) -->
-    <select id="selectCodeMap" parameterType="map" resultType="map">
+    <!-- 창고 코드(GEMS_LOCATION)로 ERP_PLANT 조회 : LOCATION -> PI_FWER, TO_LOCATION -> PI_TWER -->
+    <select id="selectErpPlantByLocation" parameterType="map" resultType="map">
         SELECT DISTINCT ERP_PLANT
-             , ERP_SL
-          FROM STOCK_CODE_MAP_MST
-         WHERE GEMS_LOCATION  = #{p.GEMS_LOCATION}
-           AND GEMS_TO_SITEID = #{p.GEMS_TO_SITEID}
-    </select>
-
-    <!-- STOCK_NEW_FCT.LOCATION(GEMS_LOCATION)과 매핑되는 To 사업장 코드 : STOCK_RESTORE_FCT.TO_SITEID -->
-    <select id="selectToSiteidByLocation" parameterType="map" resultType="map">
-        SELECT DISTINCT GEMS_TO_SITEID
           FROM STOCK_CODE_MAP_MST
          WHERE GEMS_LOCATION = #{p.GEMS_LOCATION}
+    </select>
+
+    <!-- 사업장 코드(GEMS_TO_SITEID)로 ERP_SL 조회 : REQUEST_SITEID -> PI_FLGO, TO_SITEID -> PI_TLGO -->
+    <select id="selectErpSlBySiteid" parameterType="map" resultType="map">
+        SELECT DISTINCT ERP_SL
+          FROM STOCK_CODE_MAP_MST
+         WHERE GEMS_TO_SITEID = #{p.GEMS_TO_SITEID}
     </select>
 
     <select id="selectMessage" parameterType="map" resultType="string">

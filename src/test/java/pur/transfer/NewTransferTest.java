@@ -75,7 +75,7 @@ class NewTransferTest extends AbstractTransferTest {
     }
 
     @Test
-    @DisplayName("From/To 창고·사업장의 코드와 명을 STOCK_NEW_FCT 에 적재하고, 창고+사업장 코드로 ERP 코드를 매핑한다")
+    @DisplayName("From/To 창고·사업장의 코드와 명을 STOCK_NEW_FCT 에 적재하고, 창고/사업장 코드로 ERP 코드를 매핑한다")
     void locationColumns() {
         jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
                 "WH02", "SL02", "2000", "2100");
@@ -121,15 +121,32 @@ class NewTransferTest extends AbstractTransferTest {
     }
 
     @Test
-    @DisplayName("창고와 사업장이 각각 등록돼 있어도 조합이 없거나 코드가 비어 있으면 반려한다")
-    void codeMapPairMismatch() {
+    @DisplayName("창고는 ERP_PLANT, 사업장은 ERP_SL 을 각각 찾는다 : 조합이 한 행에 없어도 매핑된다")
+    void codeMapSeparately() {
         jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
                 "WH02", "SL02", "2000", "2100");
-        Map<String, Object> mismatch = request("A1");
-        mismatch.put("TO_LOCATION", "WH02");
-        Map<String, Object> blank = request("A2");
+        Map<String, Object> r = request("A1");
+        r.put("REQUEST_SITEID", "SL02");
+        r.put("TO_LOCATION", "WH02");
+        requestList(r);
+
+        assertThat(runTransfer()).containsEntry("FULL", 1);
+        assertThat(IF.requests(ERP).get(0)).containsEntry("PI_FWER", "1000").containsEntry("PI_FLGO", "2100")
+                .containsEntry("PI_TWER", "2000").containsEntry("PI_TLGO", "1100");
+    }
+
+    @Test
+    @DisplayName("코드가 비어 있거나 한 창고에 ERP_PLANT 가 여러 개면 반려한다")
+    void codeMapBlankOrAmbiguous() {
+        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
+                "WH03", "SL03", "3000", "3100");
+        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
+                "WH03", "SL04", "3001", "3100");
+        Map<String, Object> blank = request("A1");
         blank.remove("REQUEST_SITEID");
-        requestList(mismatch, blank);
+        Map<String, Object> ambiguous = request("A2");
+        ambiguous.put("TO_LOCATION", "WH03");
+        requestList(blank, ambiguous);
 
         assertThat(runTransfer()).containsEntry("REJECT", 2);
         assertThat(steps("A1")).endsWith("ERP_MAPPING:REJECTED", "GEMS_REJECT:SUCCESS");

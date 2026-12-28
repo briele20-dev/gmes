@@ -587,14 +587,11 @@ public class TransferService {
         }
 
         // 2) 코드 매핑 (1:1 매핑이 아닌 필드) : STOCK_CODE_MAP_MST
-        //    From : LOCATION(창고) + REQUEST_SITEID(사업장) 행 -> PI_FWER = ERP_PLANT, PI_FLGO = ERP_SL
-        //    To   : TO_LOCATION(창고) + TO_SITEID(사업장) 행   -> PI_TWER = ERP_PLANT, PI_TLGO = ERP_SL
-        Map<String, Object> fromCode = findCodeMap(newRow, LOCATION, REQUEST_SITEID);
-        Map<String, Object> toCode   = findCodeMap(newRow, TO_LOCATION, TO_SITEID);
-        mapped.put(PI_FWER, fromCode.get(ERP_PLANT));
-        mapped.put(PI_FLGO, fromCode.get(ERP_SL));
-        mapped.put(PI_TWER, toCode.get(ERP_PLANT));
-        mapped.put(PI_TLGO, toCode.get(ERP_SL));
+        //    창고 코드 -> ERP_PLANT, 사업장 코드 -> ERP_SL 을 각각 따로 찾는다
+        mapped.put(PI_FWER, findErpPlant(newRow, LOCATION));         // From 창고
+        mapped.put(PI_FLGO, findErpSl(newRow, REQUEST_SITEID));      // From 사업장
+        mapped.put(PI_TWER, findErpPlant(newRow, TO_LOCATION));      // To 창고
+        mapped.put(PI_TLGO, findErpSl(newRow, TO_SITEID));           // To 사업장
 
         // 3) 기본값
         putIfBlank(mapped, PI_BWTAR, defaultBwtar);
@@ -616,20 +613,20 @@ public class TransferService {
         }
     }
 
-    /** 창고 코드 + 사업장 코드가 모두 일치하는 STOCK_CODE_MAP_MST 행의 ERP_PLANT, ERP_SL (없거나 여러 개면 예외) */
-    private Map<String, Object> findCodeMap(Map<String, Object> newRow, String locationField, String siteidField) {
+    /** EMS 창고 코드(GEMS_LOCATION) -> ERP_PLANT (없거나 값이 여러 개면 예외) */
+    private Object findErpPlant(Map<String, Object> newRow, String locationField) {
         String location = str(newRow.get(locationField));
-        String siteid   = str(newRow.get(siteidField));
-        if (isBlank(location) || isBlank(siteid)) {
-            throw new IllegalStateException("코드 매핑 키 누락: " + locationField + "=" + location
-                    + ", " + siteidField + "=" + siteid);
-        }
-        return pickCodeMap(repository.selectCodeMap(location, siteid),
-                locationField + "/" + siteidField, location + "/" + siteid);
+        return pickCodeMap(repository.selectErpPlantByLocation(location), locationField, location).get(ERP_PLANT);
     }
 
-    /** 코드 매핑 조회 결과가 정확히 1건인지 확인 (없거나 ERP 코드가 여러 개면 ERP_MAPPING ERROR) */
-    static Map<String, Object> pickCodeMap(List<Map<String, Object>> rows, String keyName, String keyValue) {
+    /** EMS 사업장 코드(GEMS_TO_SITEID) -> ERP_SL (없거나 값이 여러 개면 예외) */
+    private Object findErpSl(Map<String, Object> newRow, String siteidField) {
+        String siteid = str(newRow.get(siteidField));
+        return pickCodeMap(repository.selectErpSlBySiteid(siteid), siteidField, siteid).get(ERP_SL);
+    }
+
+    /** 코드 매핑 조회 결과가 정확히 1건인지 확인 (없거나 ERP 코드가 여러 개면 예외 -> ERP_MAPPING 반려) */
+    private static Map<String, Object> pickCodeMap(List<Map<String, Object>> rows, String keyName, String keyValue) {
         if (isBlank(keyValue)) {
             throw new IllegalStateException("코드 매핑 키 누락: " + keyName);
         }
@@ -638,7 +635,7 @@ public class TransferService {
         }
         if (rows.size() > 1) {
             throw new IllegalStateException("코드 매핑 중복 (STOCK_CODE_MAP_MST) " + keyName + "=" + keyValue
-                    + " -> ERP 창고/사업장 값이 " + rows.size() + "종류");
+                    + " -> ERP 코드가 " + rows.size() + "종류");
         }
         return rows.get(0);
     }

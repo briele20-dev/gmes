@@ -183,7 +183,7 @@ CREATE TABLE STOCK_RESTORE_FCT (
     TO_BIN               VARCHAR2(50),             -- To Bin
     TO_BASKET            VARCHAR2(50),             -- To Basket
     TRANS_COST           NUMBER(18,4),             -- 이체단가
-    TO_SITEID            VARCHAR2(30),             -- To 사업장 (SITEID) : STOCK_NEW_FCT.LOCATION 과 매핑되는 STOCK_CODE_MAP_MST.GEMS_TO_SITEID
+    TO_SITEID            VARCHAR2(30),             -- To 사업장 (SITEID) : 원이체의 From 사업장 (STOCK_NEW_FCT.REQUEST_SITEID)
     TRANS_REQBY_NM       VARCHAR2(100),            -- 이체요청자
     CREATE_DT            TIMESTAMP(6) DEFAULT SYSTIMESTAMP, -- 최초 생성일시
     ETL_DT               TIMESTAMP(6) DEFAULT SYSTIMESTAMP, -- 최종 적재일시
@@ -238,15 +238,15 @@ CREATE TABLE STOCK_CODE_MAP_MST (
     MOD_DTTM             DATE,                     -- 수정일시
     CONSTRAINT PK_STOCK_CODE_MAP_MST PRIMARY KEY (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL)
 );
--- Agent 는 (창고, 사업장) 조합으로 조회한다. From = LOCATION + REQUEST_SITEID, To = TO_LOCATION + TO_SITEID
---   From / To 로 쓰이는 창고마다 그 창고가 속한 사업장과 함께 한 행씩 등록한다.
--- PK 는 4개 컬럼 전체. 조회는 앞의 두 컬럼(GEMS_LOCATION, GEMS_TO_SITEID)을 써서 PK 인덱스를 탄다.
--- 같은 조합에 ERP 값이 둘 이상이면 모호하므로 ERP_MAPPING 에서 반려된다.
+-- Agent 는 창고 코드 -> ERP_PLANT, 사업장 코드 -> ERP_SL 을 각각 따로 조회한다 (From / To 공용).
+--   창고 하나의 ERP_PLANT, 사업장 하나의 ERP_SL 은 여러 행에 있어도 값이 같아야 한다 (다르면 ERP_MAPPING 에서 반려).
+-- PK 는 4개 컬럼 전체 : 같은 창고/사업장 코드가 여러 행에 나올 수 있다.
+-- (PK 인덱스는 GEMS_LOCATION 이 앞이라 창고 조회에 쓰이고, 사업장 조회용 인덱스를 추가)
 -- 기존 DB 변경 : ALTER TABLE STOCK_CODE_MAP_MST DROP CONSTRAINT PK_STOCK_CODE_MAP_MST;
 --               ALTER TABLE STOCK_CODE_MAP_MST MODIFY (ERP_PLANT NOT NULL, ERP_SL NOT NULL);
 --               ALTER TABLE STOCK_CODE_MAP_MST ADD CONSTRAINT PK_STOCK_CODE_MAP_MST
 --                   PRIMARY KEY (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL);
---               DROP INDEX IX_STOCK_CODE_MAP_MST_01;  -- 사업장 단독 조회용 (더 이상 쓰지 않음, 선택)
+CREATE INDEX IX_STOCK_CODE_MAP_MST_01 ON STOCK_CODE_MAP_MST (GEMS_TO_SITEID);
 
 -- 7. STOCK_MSG_MAP_MST 재고이체 메시지 매핑 마스터
 CREATE TABLE STOCK_MSG_MAP_MST (
@@ -357,7 +357,7 @@ COMMENT ON COLUMN STOCK_RESTORE_FCT.TRANS_QTY IS '이동수량 (역이체 수량
 COMMENT ON COLUMN STOCK_RESTORE_FCT.TO_BIN IS 'To Bin (원복 시 EMS 로 보내는 변경 Bin)';
 COMMENT ON COLUMN STOCK_RESTORE_FCT.TO_BASKET IS 'To Basket';
 COMMENT ON COLUMN STOCK_RESTORE_FCT.TRANS_COST IS '이체단가';
-COMMENT ON COLUMN STOCK_RESTORE_FCT.TO_SITEID IS 'To 사업장 (SITEID) : STOCK_NEW_FCT.LOCATION 과 매핑되는 STOCK_CODE_MAP_MST.GEMS_TO_SITEID';
+COMMENT ON COLUMN STOCK_RESTORE_FCT.TO_SITEID IS 'To 사업장 (SITEID) : 원이체의 From 사업장 (STOCK_NEW_FCT.REQUEST_SITEID)';
 COMMENT ON COLUMN STOCK_RESTORE_FCT.TRANS_REQBY_NM IS '이체요청자';
 COMMENT ON COLUMN STOCK_RESTORE_FCT.CREATE_DT IS '최초 생성일시';
 COMMENT ON COLUMN STOCK_RESTORE_FCT.ETL_DT IS '최종 적재일시';
