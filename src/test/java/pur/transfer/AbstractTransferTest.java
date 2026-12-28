@@ -68,7 +68,7 @@ abstract class AbstractTransferTest {
             st.execute("DROP ALL OBJECTS");
         }
         runScript("db/STOCK_TRANSFER_DDL.sql");
-        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
+        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
                 "WH01", "SL01", "1000", "1100");
     }
 

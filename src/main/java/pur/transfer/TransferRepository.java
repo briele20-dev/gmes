@@ -279,10 +279,10 @@ public class TransferRepository {
         return upperKeyList(sqlSession.selectList(NS + "selectErpPlantByLocation", param));
     }
 
-    /** STOCK_CODE_MAP_MST : EMS 사업장 코드(GEMS_TO_SITEID) -> ERP_SL. From, To 사업장 공용 (중복 제거한 목록) */
+    /** STOCK_CODE_MAP_MST : EMS 사업장 코드(GEMS_SITEID) -> ERP_SL. From, To 사업장 공용 (중복 제거한 목록) */
     public List<Map<String, Object>> selectErpSlBySiteid(String gemsSiteid) {
         Map<String, Object> param = new HashMap<String, Object>();
-        param.put(TransferConst.GEMS_TO_SITEID, gemsSiteid);
+        param.put(TransferConst.GEMS_SITEID, gemsSiteid);
         return upperKeyList(sqlSession.selectList(NS + "selectErpSlBySiteid", param));
     }
 

@@ -619,7 +619,7 @@ public class TransferService {
         return pickCodeMap(repository.selectErpPlantByLocation(location), locationField, location).get(ERP_PLANT);
     }
 
-    /** EMS 사업장 코드(GEMS_TO_SITEID) -> ERP_SL (없거나 값이 여러 개면 예외) */
+    /** EMS 사업장 코드(GEMS_SITEID) -> ERP_SL (없거나 값이 여러 개면 예외) */
     private Object findErpSl(Map<String, Object> newRow, String siteidField) {
         String siteid = str(newRow.get(siteidField));
         return pickCodeMap(repository.selectErpSlBySiteid(siteid), siteidField, siteid).get(ERP_SL);

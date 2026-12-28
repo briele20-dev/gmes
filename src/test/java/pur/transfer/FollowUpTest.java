@@ -15,7 +15,7 @@ class FollowUpTest extends AbstractTransferTest {
 
     /** 원이체 50개를 완료해 둔다. From/To 가 뒤바뀌는지 보려고 To 쪽 ERP 코드를 다르게 둔다 */
     private void originalDone(String oid) {
-        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
+        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
                 "WH02", "SL02", "2000", "2100");
         Map<String, Object> r = request(oid);
         r.put("TO_LOCATION", "WH02");

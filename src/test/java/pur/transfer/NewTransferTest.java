@@ -77,7 +77,7 @@ class NewTransferTest extends AbstractTransferTest {
     @Test
     @DisplayName("From/To 창고·사업장의 코드와 명을 STOCK_NEW_FCT 에 적재하고, 창고/사업장 코드로 ERP 코드를 매핑한다")
     void locationColumns() {
-        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
+        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
                 "WH02", "SL02", "2000", "2100");
         Map<String, Object> r = request("A1");
         r.put("LOCATION_NM", "창고01");
@@ -123,7 +123,7 @@ class NewTransferTest extends AbstractTransferTest {
     @Test
     @DisplayName("창고는 ERP_PLANT, 사업장은 ERP_SL 을 각각 찾는다 : 조합이 한 행에 없어도 매핑된다")
     void codeMapSeparately() {
-        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
+        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
                 "WH02", "SL02", "2000", "2100");
         Map<String, Object> r = request("A1");
         r.put("REQUEST_SITEID", "SL02");
@@ -138,9 +138,9 @@ class NewTransferTest extends AbstractTransferTest {
     @Test
     @DisplayName("코드가 비어 있거나 한 창고에 ERP_PLANT 가 여러 개면 반려한다")
     void codeMapBlankOrAmbiguous() {
-        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
+        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
                 "WH03", "SL03", "3000", "3100");
-        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
+        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
                 "WH03", "SL04", "3001", "3100");
         Map<String, Object> blank = request("A1");
         blank.remove("REQUEST_SITEID");

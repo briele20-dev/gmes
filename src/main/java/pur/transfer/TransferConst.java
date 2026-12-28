@@ -198,7 +198,7 @@ public final class TransferConst {
     public static final String ERP_PLANT     = "ERP_PLANT";      // STOCK_CODE_MAP_MST
     public static final String ERP_SL        = "ERP_SL";
     public static final String GEMS_LOCATION      = "GEMS_LOCATION";      // STOCK_CODE_MAP_MST 조회 키 (EMS 창고 : LOCATION / TO_LOCATION)
-    public static final String GEMS_TO_SITEID      = "GEMS_TO_SITEID";      // STOCK_CODE_MAP_MST 조회 키 (EMS 사업장 : REQUEST_SITEID / TO_SITEID)
+    public static final String GEMS_SITEID        = "GEMS_SITEID";        // STOCK_CODE_MAP_MST 조회 키 (EMS 사업장 : REQUEST_SITEID / TO_SITEID)
     public static final String MSG_TYPE_CD   = "MSG_TYPE_CD";    // STOCK_MSG_MAP_MST
     public static final String MSG_CD        = "MSG_CD";
     public static final String MSG_TEXT      = "MSG_TEXT";

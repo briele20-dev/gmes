@@ -586,11 +586,11 @@
          WHERE GEMS_LOCATION = #{p.GEMS_LOCATION}
     </select>
 
-    <!-- 사업장 코드(GEMS_TO_SITEID)로 ERP_SL 조회 : REQUEST_SITEID -> PI_FLGO, TO_SITEID -> PI_TLGO -->
+    <!-- 사업장 코드(GEMS_SITEID)로 ERP_SL 조회 : REQUEST_SITEID -> PI_FLGO, TO_SITEID -> PI_TLGO -->
     <select id="selectErpSlBySiteid" parameterType="map" resultType="map">
         SELECT DISTINCT ERP_SL
           FROM STOCK_CODE_MAP_MST
-         WHERE GEMS_TO_SITEID = #{p.GEMS_TO_SITEID}
+         WHERE GEMS_SITEID = #{p.GEMS_SITEID}
     </select>
 
     <select id="selectMessage" parameterType="map" resultType="string">
