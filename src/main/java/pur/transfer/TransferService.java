@@ -339,7 +339,7 @@ public class TransferService {
             // 이미 처리된 건의 중복 청구 반려 : 원 처리의 Agent 처리상태(Y 등)를 덮어쓰지 않도록 IF-06 은 호출하지 않는다
             ctx.put(AGENT_STATUS_SKIP, Boolean.TRUE);
             repository.insertMapped(ctx);   // STOCK_PROCESS_FCT FK 부모 행
-            String reason = step.message(MSG_TYPE_REJECT, MSG_CD_DUPLICATE, DEFAULT_MSG_DUPLICATE);
+            String reason = step.message(MSG_TYPE_INTERNAL, MSG_CD_DUPLICATE, DEFAULT_MSG_DUPLICATE);
             step.insertLog(ctx, STEP_INTAKE, STATUS_REJECTED, null, reason, reason);
             String out = step.reject(ctx, reason);
             return OUT_REJECT.equals(out) ? OUT_DUPLICATE : out;
@@ -456,7 +456,7 @@ public class TransferService {
                     }
                 });
         if (!STATUS_SUCCESS.equals(erpResult.get(STATUS_CD))) {
-            // [IF-3] ERP 가 실패로 응답했으면 응답 메시지(없으면 메시지 마스터 문구)로 반려
+            // [IF-3] ERP 가 실패로 응답했으면 응답코드의 EXTERNAL 문구(없으면 응답 메시지)로 반려
             //        연결 실패 : ERROR (다음 실행 때 재처리), 응답 타임아웃 : UNKNOWN (수동확인 전까지 보류)
             return step.rejectOnStepFailure(ctx, erpResult, MSG_CD_ERP_FAIL, DEFAULT_MSG_ERP_FAIL);
         }
@@ -468,7 +468,7 @@ public class TransferService {
     /** STOCK_CHECK 단계 반려 : 이력을 REJECTED 로 갱신하고 EMS 반려 요청 */
     private String rejectAtStep(Map<String, Object> ctx, Long logId, String stockMsg,
                                 String msgCd, String defaultMsg) {
-        String reason = step.message(MSG_TYPE_REJECT, msgCd, defaultMsg);
+        String reason = step.message(MSG_TYPE_INTERNAL, msgCd, defaultMsg);
         step.updateLog(ctx, logId, STATUS_REJECTED, null, stockMsg, reason);
         return step.reject(ctx, reason);
     }
@@ -488,7 +488,7 @@ public class TransferService {
             // 처음 보내려던 반려사유 그대로
             String reason = str(retry.get(AGENT_REJT_REASON));
             if (isBlank(reason)) {
-                reason = step.message(MSG_TYPE_REJECT, MSG_CD_ERP_FAIL, DEFAULT_MSG_ERP_FAIL);
+                reason = step.message(MSG_TYPE_EXTERNAL, MSG_CD_ERP_FAIL, DEFAULT_MSG_ERP_FAIL);
             }
             String out = step.reject(ctx, reason);
             return OUT_REJECT.equals(out) ? OUT_RESUME : out;

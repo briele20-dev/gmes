@@ -129,6 +129,24 @@ class NewTransferTest extends AbstractTransferTest {
     }
 
     @Test
+    @DisplayName("ERP 실패 응답코드가 EXTERNAL 로 등록돼 있으면 그 문구로 반려하고, 응답 메시지는 RESULT_MSG 에 남긴다")
+    void erpFailExternalMessage() {
+        jdbc.update("INSERT INTO STOCK_MSG_MAP_MST (MSG_TYPE_CD, MSG_CD, MSG_TEXT) VALUES ('EXTERNAL', '201', '문구 201')");
+        jdbc.update("INSERT INTO STOCK_MSG_MAP_MST (MSG_TYPE_CD, MSG_CD, MSG_TEXT) VALUES ('EXTERNAL', '401', '문구 401')");
+        requestList(request("A1"), request("A2"));
+        IF.reply(ERP, "201", "원본 메시지");
+        IF.replyHttp(ERP, 401, "Unauthorized");
+
+        assertThat(runTransfer()).containsEntry("REJECT", 2);
+
+        assertThat(IF.requests(REJECT)).extracting(r -> r.get("TRANS_REJT_REASON")).containsExactly("문구 201", "문구 401");
+        assertThat(jdbc.queryForMap("SELECT RESULT_CD, RESULT_MSG, AGENT_REJT_REASON FROM STOCK_PROCESS_FCT "
+                + "WHERE PARTREQ_OID = 'A1' AND STEP_CD = 'ERP_TRANSFER'"))
+                .containsEntry("RESULT_CD", "201").containsEntry("RESULT_MSG", "원본 메시지")
+                .containsEntry("AGENT_REJT_REASON", "문구 201");
+    }
+
+    @Test
     @DisplayName("ERP 실패 응답 : 응답 메시지를 반려사유로 보낸다")
     void erpFailWithMessage() {
         requestList(request("A1"));

@@ -75,7 +75,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | `STOCK_RESTORE_FCT` | 재고이체 원복 팩트. 후속처리에서 [IF-7] ERP 역이체가 성공하면 저장. 적재가 끝나야 IF-04(EMS 재고 원복 요청)를 호출 | FOLLOWUP_ID |
 | `STOCK_FIELD_MAP_MST` | ERP 필드 ← EMS 필드 매핑 | ERP_FIELD_NM |
 | `STOCK_CODE_MAP_MST` | (EMS From 창고, EMS To 사업장) → (ERP 창고, ERP 사업장) | GEMS_LOCATION, GEMS_TO_SITEID |
-| `STOCK_MSG_MAP_MST` | 반려 메시지 문구 | MSG_TYPE_CD, MSG_CD |
+| `STOCK_MSG_MAP_MST` | 반려, 오류 메시지 문구 (유형은 아래 메시지 유형 참고) | MSG_TYPE_CD, MSG_CD |
 
 **키 관계**
 
@@ -90,6 +90,16 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | `STOCK_RESTORE_FCT.FOLLOWUP_ID` | `STOCK_FU_FCT.FOLLOWUP_ID` |
 | `STOCK_RESTORE_FCT.PROCESS_ID` | `STOCK_MAPPED_FCT.PROCESS_ID` |
 | `STOCK_RESTORE_FCT.PARTREQ_OID` | `STOCK_NEW_FCT.PARTREQ_OID` |
+
+- `STOCK_MSG_MAP_MST` 메시지 유형 (기존 DB는 배포할 때 `STOCK_MSG_MAP_MST_ALTER_TYPE.sql` 실행)
+
+| MSG_TYPE_CD | 의미 | MSG_CD |
+|---|---|---|
+| `INTERNAL` | Agent 내부 업무 반려 | `STOCK_CHECK`, `ERP_MAPPING`, `ORIGINAL_TRANSFER_CHECK` 등 |
+| `EXTERNAL` | IF 응답 업무 반려 | IF 응답코드(`201`, `401` 등), `ERP_FAIL`, `REVERSE_FAIL` |
+| `COMMON` | 기술 오류 안내 | `ERROR`, `ERROR_CONFIRMED` |
+| `MANUAL` | 챗봇 즉시 실행 안내 | 건별 결과 코드 |
+| `ERROR_CD` | `AGENT_ERR_CD` 설명 | Agent 오류 코드 |
 
 - `STOCK_NEW_FCT`의 창고/사업장 컬럼 (기존 DB는 배포 전에 `STOCK_TRANSFER_ALTER_LOCATION.sql` 실행)
 
@@ -223,7 +233,7 @@ STOCK_CHECK   가용재고 = 총재고 - 라인재고
 ERP_MAPPING     필드 매핑 + 코드 매핑 → STOCK_MAPPED_FCT 의 PI_* 갱신   SUCCESS / REJECTED
   ↓
 ERP_TRANSFER    7번 IF: ERP 이체정보 전달                   SUCCESS / ERROR / UNKNOWN
-                ERP가 실패로 응답 → GEMS_REJECT (반려사유 = 응답 메시지, 없으면 ERP_FAIL 문구)
+                ERP가 실패로 응답 → GEMS_REJECT (반려사유 = 응답코드의 EXTERNAL 문구 → 응답 메시지 → ERP_FAIL 문구)
   ↓
 GEMS_APPROVAL   2번 IF: EMS To Bin 변경(세 번째 자리 8) 및 이체승인   SUCCESS / ERROR / UNKNOWN
 ```
@@ -273,9 +283,9 @@ ERP에는 `ERP_REQUEST_FIELDS`에 정의한 `PARTREQ_OID`와 PI_* 필드 10개�
 
 - 응답의 `RESULT_CD`, `RESULT_MSG`를 이력에 저장합니다.
 - `AGENT_REJT_REASON`은 Agent가 작성한 사유 문구이며 다음 이력에 저장합니다. 그 외 이력에서는 비워 둡니다.
-  - `REJECTED`: 반려사유(담당자에게 전송할 문구). `MSG_TYPE_CD = REJECT` 문구
-  - `ERROR`, `UNKNOWN`(`AGENT_ERR_CD`를 저장하는 이력): `STOCK_MSG_MAP_MST`의 `MSG_TYPE_CD = ERROR`, `MSG_CD = ERROR` 문구
-  - `ERROR_CONFIRMED`(재시도 초과 최종 오류): `MSG_TYPE_CD = ERROR`, `MSG_CD = ERROR_CONFIRMED` 문구. 같은 이력이 `ERROR`에서 `ERROR_CONFIRMED`로 바뀌면 이 문구로 바뀝니다.
+  - `REJECTED`: 반려사유(담당자에게 전송할 문구). `MSG_TYPE_CD = INTERNAL`(Agent 내부 반려) 또는 `EXTERNAL`(IF 응답 반려) 문구
+  - `ERROR`, `UNKNOWN`(`AGENT_ERR_CD`를 저장하는 이력): `STOCK_MSG_MAP_MST`의 `MSG_TYPE_CD = COMMON`, `MSG_CD = ERROR` 문구
+  - `ERROR_CONFIRMED`(재시도 초과 최종 오류): `MSG_TYPE_CD = COMMON`, `MSG_CD = ERROR_CONFIRMED` 문구. 같은 이력이 `ERROR`에서 `ERROR_CONFIRMED`로 바뀌면 이 문구로 바뀝니다.
   - 기술 오류의 원인은 `AGENT_ERR_CD`에 따로 저장합니다(아래 표). 문구가 마스터에 없거나 조회에 실패하면 코드의 기본 문구를 씁니다. 오류 문구는 담당자에게 전송하지 않고 이력에만 저장합니다.
   - 신규이체: REJECTED 이력을 남긴 뒤 같은 사유로 EMS 반려(`GEMS_REJECT`)를 보냅니다.
   - 후속처리(반품, 택배 0개): EMS로 반려를 보내지 않고 REJECTED 이력에만 저장합니다. 중복 판단은 REJECTED 이력(`REJECTED_CNT`)으로 합니다.
@@ -294,7 +304,7 @@ ERP에는 `ERP_REQUEST_FIELDS`에 정의한 `PARTREQ_OID`와 PI_* 필드 10개�
 | BIN_CONVERT_FAIL | To Bin 변환 오류 (형식 불일치) | ERROR |
 | SYSTEM_ERROR | 그 외 시스템 오류 (현재 코드에서는 사용하지 않는 예비 코드) | ERROR |
 
-- 반려 문구는 `MSG_TYPE_CD = 'REJECT'`에서 단계 코드(`STOCK_CHECK`, `ERP_MAPPING`, `ORIGINAL_TRANSFER_CHECK`)로 조회합니다. 가용재고 부족과 가용재고 없음은 `STOCK_CHECK`, 후속처리 원이체 미확인은 `ORIGINAL_TRANSFER_CHECK`를 씁니다. 신규이체의 ERP 변환 오류(코드/필드 매핑 마스터 누락 등)는 반려 대상이며 `ERP_MAPPING` 문구로 반려합니다(`ERP_MAPPING` 이력을 `REJECTED`로 바꾸고 EMS에 반려 요청). `ERROR`, `ERROR_CONFIRMED` 문구는 기술 오류 이력의 `AGENT_REJT_REASON`에 저장할 때 조회합니다.
+- Agent 내부 반려 문구는 `MSG_TYPE_CD = 'INTERNAL'`에서 단계 코드(`STOCK_CHECK`, `ERP_MAPPING`, `ORIGINAL_TRANSFER_CHECK`)로 조회합니다. 가용재고 부족과 가용재고 없음은 `STOCK_CHECK`, 후속처리 원이체 미확인은 `ORIGINAL_TRANSFER_CHECK`를 씁니다. 신규이체의 ERP 변환 오류(코드/필드 매핑 마스터 누락 등)는 반려 대상이며 `ERP_MAPPING` 문구로 반려합니다(`ERP_MAPPING` 이력을 `REJECTED`로 바꾸고 EMS에 반려 요청). `ERROR`, `ERROR_CONFIRMED` 문구는 기술 오류 이력의 `AGENT_REJT_REASON`에 저장할 때 조회합니다.
 - 상태 갱신 자체가 실패하면 `IN_PROGRESS`가 남습니다. ERP_TRANSFER, GEMS_RESTORE라면 다음 실행 때 보류 대상이 되므로 이중 처리를 막을 수 있습니다.
 
 **재시도 규칙 (IF 응답 오류, 타임아웃)**
@@ -315,7 +325,7 @@ ERP에는 `ERP_REQUEST_FIELDS`에 정의한 `PARTREQ_OID`와 PI_* 필드 10개�
 
 ERP 이체(신규이체)와 ERP 역이체(후속처리)가 위 표의 "반려 대상"으로 실패하면 다음 순서로 반려합니다.
 
-1. 반려사유를 정합니다. 응답 메시지(`RESULT_MSG`)가 있으면 그 메시지를 쓰고, 없으면 `STOCK_MSG_MAP_MST` 문구(ERP_FAIL / REVERSE_FAIL)를 씁니다.
+1. 반려사유를 정합니다. 응답코드(`RESULT_CD`, HTTP 4xx는 상태코드)가 `STOCK_MSG_MAP_MST`에 `MSG_TYPE_CD = 'EXTERNAL'`로 등록돼 있으면 그 문구를, 없으면 응답 메시지(`RESULT_MSG`)를, 둘 다 없으면 `EXTERNAL`의 ERP_FAIL / REVERSE_FAIL 문구를 씁니다.
 2. 3번 IF로 EMS 반려사유 필드(`TRANS_REJT_REASON`)에 반려사유를 담아 반려를 요청합니다(실패한 ERP 단계 이력은 `REJECTED`로 바꾸고 `AGENT_REJT_REASON`에 반려사유를 저장합니다. 응답 메시지는 `RESULT_MSG`로 남습니다. 후속처리는 EMS 전송 없이 이력만 저장합니다).
 
 가용재고 부족 등 처리 과정에서 생긴 반려도 같은 3번 IF로 반려사유 필드에 담아 보냅니다.
@@ -345,18 +355,18 @@ ERP 이체(신규이체)와 ERP 역이체(후속처리)가 위 표의 "반려 �
 
 ### 5.6 반려 메시지
 
-반려사유 문구는 `STOCK_MSG_MAP_MST`에서 `MSG_TYPE_CD = 'REJECT'`로 조회합니다. 마스터에 없거나 조회가 실패하면 코드에 정의한 기본 문구를 씁니다.
+반려사유 문구는 `STOCK_MSG_MAP_MST`에서 `MSG_TYPE_CD = 'INTERNAL'`(Agent 내부 반려), `'EXTERNAL'`(IF 응답 반려: ERP_FAIL, REVERSE_FAIL, 응답코드)로 조회합니다. 마스터에 없거나 조회가 실패하면 코드에 정의한 기본 문구를 씁니다.
 
-| MSG_CD | 기본 문구 |
-|---|---|
-| DUPLICATE | 중복 이체 청구 |
-| NO_STOCK | 가용재고 없음 |
-| INVALID_QTY | 요청수량 오류 |
-| SHORT_STOCK | 가용재고 부족 (부분이체 불가) |
-| ERP_FAIL | ERP 재고 이체 실패 (응답 메시지가 없을 때) |
-| REVERSE_FAIL | ERP 재고 역이체 실패 (응답 메시지가 없을 때) |
-| ORIGINAL_NOT_FOUND | 원이체 내역 없음 (후속처리) |
-| MAPPING_FAIL | 역이체 변환 실패 (후속처리) |
+| MSG_TYPE_CD | MSG_CD | 기본 문구 |
+|---|---|---|
+| INTERNAL | DUPLICATE | 중복 이체 청구 |
+| INTERNAL | NO_STOCK | 가용재고 없음 |
+| INTERNAL | INVALID_QTY | 요청수량 오류 |
+| INTERNAL | SHORT_STOCK | 가용재고 부족 (부분이체 불가) |
+| EXTERNAL | ERP_FAIL | ERP 재고 이체 실패 (응답코드 문구와 응답 메시지가 없을 때) |
+| EXTERNAL | REVERSE_FAIL | ERP 재고 역이체 실패 (응답코드 문구와 응답 메시지가 없을 때) |
+| INTERNAL | ORIGINAL_NOT_FOUND | 원이체 내역 없음 (후속처리) |
+| INTERNAL | MAPPING_FAIL | 역이체 변환 실패 (후속처리) |
 
 기반려 건(EMS가 `TRANS_REJT_REASON`을 채워 보낸 건)은 처리 대상에서 제외(SKIP)하므로 Agent는 반려 요청을 보내지 않습니다.
 
@@ -437,7 +447,7 @@ ERP_MAPPING              원이체 STOCK_MAPPED_FCT 값 기준으로 From/To 역
                          수량 0 이하·원이체 수량 초과·필수값 누락 → REJECTED → GEMS_REJECT (역이체 변환 실패)
   ↓
 ERP_TRANSFER             7번 IF: ERP 역이체 요청                          SUCCESS / ERROR / UNKNOWN
-                         ERP가 실패로 응답 → GEMS_REJECT (반려사유 = 응답 메시지, 없으면 REVERSE_FAIL 문구)
+                         ERP가 실패로 응답 → GEMS_REJECT (반려사유 = 응답코드의 EXTERNAL 문구 → 응답 메시지 → REVERSE_FAIL 문구)
   ↓
 GEMS_RESTORE             4번 IF: EMS 재고 원복 요청 (STOCK_RESTORE_FCT 적재 후)                    SUCCESS / ERROR / UNKNOWN
 ```

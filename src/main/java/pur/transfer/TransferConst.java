@@ -204,7 +204,9 @@ public final class TransferConst {
     public static final String MSG_TEXT      = "MSG_TEXT";
 
     /* ----- STOCK_MSG_MAP_MST 반려 메시지 (마스터에 없으면 기본 문구 사용) ----- */
-    public static final String MSG_TYPE_REJECT    = "REJECT";
+    public static final String MSG_TYPE_INTERNAL  = "INTERNAL";  // Agent 내부 업무 반려 (MSG_CD = 반려가 발생한 단계 등)
+    public static final String MSG_TYPE_EXTERNAL  = "EXTERNAL";  // IF 응답 업무 반려 (MSG_CD = IF 응답코드 RESULT_CD, 예: 201, 401)
+    public static final String MSG_TYPE_COMMON    = "COMMON";    // 기술 오류 안내 문구 (MSG_CD = ERROR / ERROR_CONFIRMED)
     public static final String MSG_TYPE_MANUAL    = "MANUAL";  // 챗봇 즉시 실행 안내 문구 (MSG_CD = 건별 결과 코드)
 
     /* ----- 챗봇 이체요청 API (TransferManualService) ----- */
@@ -226,7 +228,6 @@ public final class TransferConst {
     public static final String DEFAULT_MSG_ITEM_REJECTED        = "해당 이체요청 건은 반려 처리된 건으로, 즉시 실행이 불가합니다.";
     public static final String DEFAULT_MSG_ITEM_ERROR     = "해당 이체요청 건은 처리 중 오류가 발생한 건으로, 즉시 실행이 불가합니다.";
     public static final String DEFAULT_MSG_ITEM_NOT_FOUND       = "해당 이체요청 건을 찾을 수 없습니다.";
-    public static final String MSG_TYPE_ERROR     = "ERROR";   // 기술 오류 안내 문구 (MSG_CD = ERROR / ERROR_CONFIRMED)
     public static final String MSG_CD_ERROR            = "ERROR";            // ERROR, UNKNOWN 이력의 AGENT_REJT_REASON 문구
     public static final String MSG_CD_ERROR_CONFIRMED  = "ERROR_CONFIRMED";  // 재시도 초과 최종 오류 확정 이력의 문구
     public static final String DEFAULT_MSG_ERROR           = "기술 오류로 처리가 실패하였습니다. 다음 배치에서 자동 재시도할 예정입니다.";
@@ -248,7 +249,7 @@ public final class TransferConst {
     public static final String DEFAULT_MSG_INVALID_QTY = "요청수량 오류";
     public static final String DEFAULT_MSG_SHORT_STOCK = "가용재고 부족 (부분이체 불가)";
 
-    /* 외부 IF 실패 반려 : 응답 메시지가 없을 때 쓰는 문구 (IF-03) */
+    /* 외부 IF 실패 반려 : 응답코드 문구도 응답 메시지도 없을 때 쓰는 문구 (IF-03, MSG_TYPE_CD = EXTERNAL) */
     public static final String MSG_CD_ERP_FAIL            = "ERP_FAIL";
     public static final String MSG_CD_REVERSE_FAIL        = "REVERSE_FAIL";
     /* 후속처리 반려 (IF-05) */
