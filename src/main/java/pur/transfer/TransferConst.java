@@ -20,7 +20,10 @@ public final class TransferConst {
      * ===================================================================== */
     public static final String PARTREQ_OID         = "PARTREQ_OID";         // EMS 식별키
     public static final String SN_TYPE             = "SN_TYPE";             // S/N TYPE
-    public static final String LOCATION            = "LOCATION";            // 창고
+    public static final String LOCATION            = "LOCATION";            // From 창고 코드
+    public static final String LOCATION_NM         = "LOCATION_NM";         // From 창고 명
+    public static final String REQUEST_SITEID      = "REQUEST_SITEID";      // From 사업장 코드
+    public static final String REQUEST_SITEID_NM   = "REQUEST_SITEID_NM";   // From 사업장 명
     public static final String ITEMNUM             = "ITEMNUM";             // 자재코드
     public static final String DESCRIPTION         = "DESCRIPTION";         // 품명
     public static final String STANDARD            = "STANDARD";            // 규격
@@ -36,7 +39,8 @@ public final class TransferConst {
     public static final String TO_SITEID_NM        = "TO_SITEID_NM";        // To 사업장
     public static final String TRANS_LINE          = "TRANS_LINE";          // 이체라인
     public static final String TRANS_AREA          = "TRANS_AREA";          // 이체공정
-    public static final String TO_LOCATION_NM      = "TO_LOCATION_NM";      // 이체창고
+    public static final String TO_LOCATION         = "TO_LOCATION";         // To 창고 코드
+    public static final String TO_LOCATION_NM      = "TO_LOCATION_NM";      // To 창고 명
     public static final String TRANS_QTY           = "TRANS_QTY";           // 요청수량 (Number)
     public static final String TO_BIN              = "TO_BIN";              // To Bin
     public static final String TO_BASKET           = "TO_BASKET";           // To Basket

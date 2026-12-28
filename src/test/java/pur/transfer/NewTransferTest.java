@@ -75,6 +75,26 @@ class NewTransferTest extends AbstractTransferTest {
     }
 
     @Test
+    @DisplayName("From/To 창고·사업장의 코드와 명을 STOCK_NEW_FCT 에 적재하고, ERP 코드 매핑은 LOCATION 코드로 한다")
+    void locationColumns() {
+        Map<String, Object> r = request("A1");
+        r.put("LOCATION_NM", "창고01");
+        r.put("REQUEST_SITEID", "PU10");
+        r.put("REQUEST_SITEID_NM", "사업장10");
+        r.put("TO_LOCATION", "WH02");
+        r.put("TO_LOCATION_NM", "창고02");
+        requestList(r);
+
+        assertThat(runTransfer()).containsEntry("FULL", 1);
+
+        assertThat(jdbc.queryForMap("SELECT * FROM STOCK_NEW_FCT WHERE PARTREQ_OID = 'A1'"))
+                .containsEntry("LOCATION", "WH01").containsEntry("LOCATION_NM", "창고01")
+                .containsEntry("REQUEST_SITEID", "PU10").containsEntry("REQUEST_SITEID_NM", "사업장10")
+                .containsEntry("TO_LOCATION", "WH02").containsEntry("TO_LOCATION_NM", "창고02");
+        assertThat(IF.requests(ERP).get(0)).containsEntry("PI_FWER", "1000").containsEntry("PI_FLGO", "1100");
+    }
+
+    @Test
     @DisplayName("청구목록이 없으면 NO_DATA 로 끝난다")
     void noData() {
         assertThat(runTransfer()).containsEntry("RESULT", "NO_DATA");

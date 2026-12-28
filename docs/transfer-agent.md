@@ -91,6 +91,13 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | `STOCK_RESTORE_FCT.PROCESS_ID` | `STOCK_MAPPED_FCT.PROCESS_ID` |
 | `STOCK_RESTORE_FCT.PARTREQ_OID` | `STOCK_NEW_FCT.PARTREQ_OID` |
 
+- `STOCK_NEW_FCT`의 창고/사업장 컬럼 (기존 DB는 배포 전에 `STOCK_TRANSFER_ALTER_LOCATION.sql` 실행)
+
+| 구분 | 창고 코드 | 창고 명 | 사업장 코드 | 사업장 명 |
+|---|---|---|---|---|
+| From | `LOCATION` | `LOCATION_NM` | `REQUEST_SITEID` | `REQUEST_SITEID_NM` |
+| To | `TO_LOCATION` | `TO_LOCATION_NM` | `TO_SITEID` | `TO_SITEID_NM` |
+
 - FK 때문에 입력 순서는 `STOCK_NEW_FCT` → `STOCK_MAPPED_FCT` 헤더 → `STOCK_PROCESS_FCT` 입니다.
 - `STOCK_MAPPED_FCT`는 처리(PROCESS_ID)를 시작할 때 헤더 행(PROCESS_ID, PARTREQ_OID)을 먼저 만들고, ERP_MAPPING 단계에서 PI_* 컬럼을 채웁니다.
 - `STOCK_MAPPED_FCT`의 컬럼 순서는 PROCESS_ID, PARTREQ_OID, FOLLOWUP_ID, PROCESS_TYPE_CD, PI_* 입니다 (`FROM_SITEID_NM`, `FROM_SITEID` 컬럼은 제거했습니다).

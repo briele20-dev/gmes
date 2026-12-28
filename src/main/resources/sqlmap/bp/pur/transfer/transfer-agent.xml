@@ -24,6 +24,9 @@
                    T.PROCESS_TYPE_CD    = #{p.PROCESS_TYPE_CD}
                  , T.SN_TYPE            = #{p.SN_TYPE}
                  , T.LOCATION           = #{p.LOCATION}
+                 , T.LOCATION_NM        = #{p.LOCATION_NM}
+                 , T.REQUEST_SITEID     = #{p.REQUEST_SITEID}
+                 , T.REQUEST_SITEID_NM  = #{p.REQUEST_SITEID_NM}
                  , T.ITEMNUM            = #{p.ITEMNUM}
                  , T.DESCRIPTION        = #{p.DESCRIPTION}
                  , T.STANDARD           = #{p.STANDARD}
@@ -39,6 +42,7 @@
                  , T.TO_SITEID_NM       = #{p.TO_SITEID_NM}
                  , T.TRANS_LINE         = #{p.TRANS_LINE}
                  , T.TRANS_AREA         = #{p.TRANS_AREA}
+                 , T.TO_LOCATION        = #{p.TO_LOCATION}
                  , T.TO_LOCATION_NM     = #{p.TO_LOCATION_NM}
                  , T.TRANS_QTY          = #{p.TRANS_QTY}
                  , T.TO_BIN             = #{p.TO_BIN}
@@ -54,10 +58,11 @@
                  , T.ETL_DT              = SYSTIMESTAMP
         WHEN NOT MATCHED THEN
             INSERT (
-                   PARTREQ_OID, PROCESS_TYPE_CD, SN_TYPE, LOCATION, ITEMNUM
+                   PARTREQ_OID, PROCESS_TYPE_CD, SN_TYPE, LOCATION, LOCATION_NM
+                 , REQUEST_SITEID, REQUEST_SITEID_NM, ITEMNUM
                  , DESCRIPTION, STANDARD, CURBAL, REQUEST_CURBAL, LINE_INV
                  , BINNUM, BASKET, LASTCODE, STATUS_NM, TRANS_REQ_DT
-                 , TO_SITEID, TO_SITEID_NM, TRANS_LINE, TRANS_AREA, TO_LOCATION_NM, TRANS_QTY
+                 , TO_SITEID, TO_SITEID_NM, TRANS_LINE, TRANS_AREA, TO_LOCATION, TO_LOCATION_NM, TRANS_QTY
                  , TO_BIN, TO_BASKET, TRANS_COST, MAXREC_DT, REQNUM
                  , WONO, TRANS_REQBY_NM, TRANS_REJT_REASON, TRANS_DT, EXEC_TYPE_CD
                  , CREATE_DT, ETL_DT
@@ -66,6 +71,9 @@
                  , #{p.PROCESS_TYPE_CD}
                  , #{p.SN_TYPE}
                  , #{p.LOCATION}
+                 , #{p.LOCATION_NM}
+                 , #{p.REQUEST_SITEID}
+                 , #{p.REQUEST_SITEID_NM}
                  , #{p.ITEMNUM}
                  , #{p.DESCRIPTION}
                  , #{p.STANDARD}
@@ -81,6 +89,7 @@
                  , #{p.TO_SITEID_NM}
                  , #{p.TRANS_LINE}
                  , #{p.TRANS_AREA}
+                 , #{p.TO_LOCATION}
                  , #{p.TO_LOCATION_NM}
                  , #{p.TRANS_QTY}
                  , #{p.TO_BIN}
@@ -507,6 +516,9 @@
              , PROCESS_TYPE_CD
              , SN_TYPE
              , LOCATION
+             , LOCATION_NM
+             , REQUEST_SITEID
+             , REQUEST_SITEID_NM
              , ITEMNUM
              , DESCRIPTION
              , STANDARD
@@ -522,6 +534,7 @@
              , TO_SITEID_NM
              , TRANS_LINE
              , TRANS_AREA
+             , TO_LOCATION
              , TO_LOCATION_NM
              , TRANS_QTY
              , TO_BIN
