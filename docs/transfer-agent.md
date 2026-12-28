@@ -74,7 +74,7 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 | `STOCK_PROCESS_FCT` | 단계별 상태 이력 | LOG_ID |
 | `STOCK_RESTORE_FCT` | 재고이체 원복 팩트. 후속처리에서 [IF-7] ERP 역이체가 성공하면 저장. 적재가 끝나야 IF-04(EMS 재고 원복 요청)를 호출 | FOLLOWUP_ID |
 | `STOCK_FIELD_MAP_MST` | ERP 필드 ← EMS 필드 매핑 | ERP_FIELD_NM |
-| `STOCK_CODE_MAP_MST` | (EMS From 창고, EMS To 사업장) → (ERP 창고, ERP 사업장) | GEMS_LOCATION, GEMS_TO_SITEID |
+| `STOCK_CODE_MAP_MST` | (EMS 창고, EMS 사업장) → (ERP 창고, ERP 사업장). From, To 공용 | GEMS_LOCATION, GEMS_TO_SITEID |
 | `STOCK_MSG_MAP_MST` | 반려, 오류 메시지 문구 (유형은 아래 메시지 유형 참고) | MSG_TYPE_CD, MSG_CD |
 
 **키 관계**
@@ -250,16 +250,16 @@ GEMS_APPROVAL   2번 IF: EMS To Bin 변경(세 번째 자리 8) 및 이체승인
 ### 5.4 ERP 변환 (`buildErpMapped`)
 
 1. **필드 매핑 (1:1)**: `STOCK_FIELD_MAP_MST`의 행마다 `ERP 필드 = 원천값[EMS 필드]`로 채웁니다. 현재 기준 데이터는 `PI_MATNR` ← `ITEMNUM`(자재코드), `PI_MENGE` ← `TRANS_QTY`(요청수량) 두 건입니다. 원천값에는 원본 필드 외에 Agent가 계산한 `AVAIL_STOCK_QTY`(가용재고)도 들어 있습니다.
-2. **코드 매핑**: 1:1 매핑이 아닌 4개 필드는 `STOCK_CODE_MAP_MST`로 채웁니다. 창고와 사업장을 각각 따로 조회합니다.
+2. **코드 매핑**: 1:1 매핑이 아닌 4개 필드는 `STOCK_CODE_MAP_MST`로 채웁니다. From, To 각각 창고 코드와 사업장 코드가 **모두 일치하는 행**을 조회합니다.
 
    | ERP 필드 | 조회 키 | 가져오는 값 |
    |---|---|---|
-   | `PI_FWER` | `LOCATION`(창고 코드) = `GEMS_LOCATION` | `ERP_PLANT` |
-   | `PI_FLGO` | `LOCATION`(창고 코드) = `GEMS_LOCATION` (같은 행) | `ERP_SL` |
-   | `PI_TWER` | `TO_SITEID`(To 사업장 코드) = `GEMS_TO_SITEID` | `ERP_PLANT` |
-   | `PI_TLGO` | `TO_SITEID`(To 사업장 코드) = `GEMS_TO_SITEID` (같은 행) | `ERP_SL` |
+   | `PI_FWER` | `LOCATION`(From 창고) = `GEMS_LOCATION`, `REQUEST_SITEID`(From 사업장) = `GEMS_TO_SITEID` | `ERP_PLANT` |
+   | `PI_FLGO` | 위와 같은 행 | `ERP_SL` |
+   | `PI_TWER` | `TO_LOCATION`(To 창고) = `GEMS_LOCATION`, `TO_SITEID`(To 사업장) = `GEMS_TO_SITEID` | `ERP_PLANT` |
+   | `PI_TLGO` | 위와 같은 행 | `ERP_SL` |
 
-   조회 결과(중복 제거)가 정확히 1건이 아니면 ERP_MAPPING 실패(반려)입니다. 키 값이 비었거나, 매핑이 없거나, 같은 코드에 ERP 값이 둘 이상이면 모두 해당합니다. 코드 매핑은 필드 매핑 뒤에 하므로 같은 필드가 `STOCK_FIELD_MAP_MST`에 있어도 코드 매핑 값이 우선합니다.
+   조회 결과(중복 제거)가 정확히 1건이 아니면 ERP_MAPPING 실패(반려)입니다. 키 값이 비었거나, 매핑이 없거나, 같은 조합에 ERP 값이 둘 이상이면 모두 해당합니다. 코드 매핑은 필드 매핑 뒤에 하므로 같은 필드가 `STOCK_FIELD_MAP_MST`에 있어도 코드 매핑 값이 우선합니다.
 3. **이체수량**: 부분이체가 없으므로 `PI_MENGE`는 필드 매핑대로 요청수량(`TRANS_QTY`)입니다.
 4. **기본값**: `PI_BWTAR`, `PI_EKGRP`, `PI_EKORG`, `PI_ZZPURCHASER_ID`가 비어 있으면 properties 기본값을 씁니다.
 5. **필수값 확인**: `PI_FWER`, `PI_FLGO`, `PI_TWER`, `PI_TLGO`, `PI_MATNR`, `PI_MENGE` 중 하나라도 비어 있으면 ERROR입니다.
@@ -491,7 +491,7 @@ GEMS_RESTORE             4번 IF: EMS 재고 원복 요청 (STOCK_RESTORE_FCT �
 | `selectRetryTarget` | 재시도 대상(최근 실패한 ERP_TRANSFER / GEMS_REJECT 이력) 조회 |
 | `insertLockIfMissing` / `acquireLock` / `renewLock` / `releaseLock` / `selectLock` | 실행 락(`STOCK_AGENT_LOCK`) 생성, 선점, 연장, 해제, 조회 |
 | `selectFieldMapList` / `selectMessage` | 필드 매핑, 메시지 마스터 조회 |
-| `selectCodeMapByLocation` / `selectCodeMapBySiteid` | 코드 매핑 조회 (From 창고 코드 / To 사업장 코드 각각) |
+| `selectCodeMap` | 코드 매핑 조회 (창고 코드 + 사업장 코드, From / To 공용) |
 
 파라미터에는 `jdbcType`을 지정하지 않습니다. MyBatis 기본값(`jdbcTypeForNull=OTHER`)이면 Oracle에서 null 바인딩 시 `부적합한 열 유형: 1111`(ORA-17004) 오류가 나므로, 실제 프로젝트의 MyBatis 설정에 `jdbcTypeForNull=NULL`이 있어야 합니다.
 
@@ -588,7 +588,7 @@ EMS 1번 IF가 연동되기 전에는 `STOCK_NEW_FCT_EMS` 테이블을 EMS 응�
 
 1. `db/TEST_STOCK_NEW_FCT_EMS.sql`을 실행합니다. 이 스크립트는 다음을 합니다.
    - `STOCK_NEW_FCT`와 같은 구조로 `STOCK_NEW_FCT_EMS`를 만듭니다(PK 없음).
-   - 테스트용 코드 매핑(`WH01`/`SL01` → `1000`/`1100`)을 넣습니다.
+   - 테스트용 코드 매핑(`WH01`/`SL01` → `1000`/`1100`, `WH02`/`SL02` → `2000`/`2100`)을 넣습니다.
    - 테스트 케이스 6행을 넣습니다.
 2. `transfer-if.properties`에 `transfer.test.request-list-source=DB`를 설정합니다. 값이 없거나 `IF`이면 원래대로 1번 IF를 호출합니다.
 3. `POST /bp/pur/transfer/run`으로 실행한 뒤 `STOCK_PROCESS_FCT`에서 결과를 확인합니다.
@@ -661,14 +661,14 @@ H2는 Oracle과 완전히 같지 않으므로 운영 반영 전에 실제 Oracle
 ## 8. 확인이 필요한 가정 사항
 
 - **1번 IF 응답 필드명**: `STOCK_NEW_FCT` 컬럼명과 같다고 가정했습니다.
-- **코드 매핑 방식**: 창고 코드(`LOCATION`)와 To 사업장 코드(`TO_SITEID`)를 각각 `STOCK_CODE_MAP_MST`에서 따로 조회해 ERP_PLANT, ERP_SL을 가져옵니다. 한 코드에 ERP 값이 여러 개면 모호하므로 ERROR로 처리합니다.
+- **코드 매핑 방식**: From은 `LOCATION` + `REQUEST_SITEID`, To는 `TO_LOCATION` + `TO_SITEID` 조합으로 `STOCK_CODE_MAP_MST`를 조회해 ERP_PLANT, ERP_SL을 가져옵니다. 매핑이 없거나 한 조합에 ERP 값이 여러 개면 반려합니다.
 - **ERP 응답 키와 성공 코드**: `RESULT_CD`, `RESULT_MSG`가 온다고 가정했습니다.
 - **ERP 필드명**: `PI_MATNR`, `PI_TLGO`로 정정했습니다. 이전 정의의 `PI_MANTR`, `PL_TLGO`는 오타로 보고 모두 바꿨습니다. 실제 ERP 규격과 다르면 알려주세요.
 - **부분이체 없음**: 전량 이체만 처리합니다. 가용재고가 요청수량보다 적으면 반려합니다. `PI_MENGE`는 요청수량(`TRANS_QTY`)을 그대로 보냅니다.
-- **코드 매핑 PK**: `STOCK_CODE_MAP_MST`의 PK는 (`GEMS_LOCATION`, `GEMS_TO_SITEID`, `ERP_PLANT`, `ERP_SL`)입니다. 같은 코드가 여러 행에 있어도 ERP 값이 같으면 1건으로 보고, 값이 다르면 ERROR입니다.
+- **코드 매핑 PK**: `STOCK_CODE_MAP_MST`의 PK는 (`GEMS_LOCATION`, `GEMS_TO_SITEID`, `ERP_PLANT`, `ERP_SL`)입니다. 같은 창고·사업장 조합에 ERP 값이 둘 이상이면 반려합니다.
 - **기승인 건 중복 반려**: 승인 완료된 건이 다시 들어오면 반려를 보냅니다. EMS가 같은 OID의 승인을 취소하는지 확인이 필요합니다.
 - **날짜 필드 형식**: EMS가 보내는 형식이 확정되지 않아 `yyyyMMdd[HHmm[ss]]`, `yyyy-MM-dd HH:mm:ss[.SSSSSS]`, ISO 8601(시간대 포함)을 모두 받습니다.
-- **To 사업장 코드 매핑 키**: `STOCK_NEW_FCT.TO_SITEID`(코드)로 `STOCK_CODE_MAP_MST.GEMS_TO_SITEID`를 조회합니다. `TO_SITEID_NM`(이름)은 조회에 쓰지 않습니다.
+- **코드 매핑 키**: `STOCK_CODE_MAP_MST.GEMS_TO_SITEID`는 컬럼명과 달리 From 사업장(`REQUEST_SITEID`) 조회에도 씁니다. 이름 컬럼(`*_NM`)은 조회에 쓰지 않습니다.
 - **PROCESS_TYPE_CD**: `STOCK_NEW_FCT`에는 EMS 응답값 대신 Agent가 `NEW_TRANSFER`를 채웁니다.
 - **STOCK_PROCESS_FCT.PROCESS_ID FK**: `STOCK_MAPPED_FCT.PROCESS_ID`를 참조하는 것으로 해석했습니다. 그래서 헤더 행을 이력보다 먼저 만듭니다.
 - **FOLLOWUP_ID 채번**: EMS가 후속처리 키를 주지 않아 Agent가 `SEQ_STOCK_FOLLOWUP_ID`로 채번합니다.

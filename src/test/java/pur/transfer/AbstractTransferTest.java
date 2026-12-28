@@ -95,9 +95,11 @@ abstract class AbstractTransferTest {
         Map<String, Object> r = new HashMap<String, Object>();
         r.put("PARTREQ_OID", oid);
         r.put("LOCATION", "WH01");
+        r.put("REQUEST_SITEID", "SL01");
         r.put("ITEMNUM", "MAT-" + oid);
         r.put("CURBAL", 100);
         r.put("LINE_INV", 20);
+        r.put("TO_LOCATION", "WH01");
         r.put("TO_SITEID", "SL01");
         r.put("TRANS_QTY", 50);
         r.put("TO_BIN", "TB-01-1-55");

@@ -75,23 +75,27 @@ class NewTransferTest extends AbstractTransferTest {
     }
 
     @Test
-    @DisplayName("From/To 창고·사업장의 코드와 명을 STOCK_NEW_FCT 에 적재하고, ERP 코드 매핑은 LOCATION 코드로 한다")
+    @DisplayName("From/To 창고·사업장의 코드와 명을 STOCK_NEW_FCT 에 적재하고, 창고+사업장 코드로 ERP 코드를 매핑한다")
     void locationColumns() {
+        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
+                "WH02", "SL02", "2000", "2100");
         Map<String, Object> r = request("A1");
         r.put("LOCATION_NM", "창고01");
-        r.put("REQUEST_SITEID", "PU10");
-        r.put("REQUEST_SITEID_NM", "사업장10");
+        r.put("REQUEST_SITEID", "SL01");
+        r.put("REQUEST_SITEID_NM", "사업장01");
         r.put("TO_LOCATION", "WH02");
         r.put("TO_LOCATION_NM", "창고02");
+        r.put("TO_SITEID", "SL02");
         requestList(r);
 
         assertThat(runTransfer()).containsEntry("FULL", 1);
 
         assertThat(jdbc.queryForMap("SELECT * FROM STOCK_NEW_FCT WHERE PARTREQ_OID = 'A1'"))
                 .containsEntry("LOCATION", "WH01").containsEntry("LOCATION_NM", "창고01")
-                .containsEntry("REQUEST_SITEID", "PU10").containsEntry("REQUEST_SITEID_NM", "사업장10")
+                .containsEntry("REQUEST_SITEID", "SL01").containsEntry("REQUEST_SITEID_NM", "사업장01")
                 .containsEntry("TO_LOCATION", "WH02").containsEntry("TO_LOCATION_NM", "창고02");
-        assertThat(IF.requests(ERP).get(0)).containsEntry("PI_FWER", "1000").containsEntry("PI_FLGO", "1100");
+        assertThat(IF.requests(ERP).get(0)).containsEntry("PI_FWER", "1000").containsEntry("PI_FLGO", "1100")
+                .containsEntry("PI_TWER", "2000").containsEntry("PI_TLGO", "2100");
     }
 
     @Test
@@ -113,6 +117,23 @@ class NewTransferTest extends AbstractTransferTest {
         assertThat(steps("A1")).containsExactly("INTAKE:SUCCESS", "STOCK_CHECK:REJECTED", "GEMS_REJECT:SUCCESS");
         assertThat(IF.requests(REJECT).get(0))
                 .containsEntry("TRANS_REJT_REASON", "가용재고가 요청 수량보다 부족하여 반려합니다.");
+        assertThat(IF.requests(ERP)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("창고와 사업장이 각각 등록돼 있어도 조합이 없거나 코드가 비어 있으면 반려한다")
+    void codeMapPairMismatch() {
+        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
+                "WH02", "SL02", "2000", "2100");
+        Map<String, Object> mismatch = request("A1");
+        mismatch.put("TO_LOCATION", "WH02");
+        Map<String, Object> blank = request("A2");
+        blank.remove("REQUEST_SITEID");
+        requestList(mismatch, blank);
+
+        assertThat(runTransfer()).containsEntry("REJECT", 2);
+        assertThat(steps("A1")).endsWith("ERP_MAPPING:REJECTED", "GEMS_REJECT:SUCCESS");
+        assertThat(steps("A2")).endsWith("ERP_MAPPING:REJECTED", "GEMS_REJECT:SUCCESS");
         assertThat(IF.requests(ERP)).isEmpty();
     }
 

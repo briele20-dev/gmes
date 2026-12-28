@@ -578,12 +578,15 @@
           FROM STOCK_FIELD_MAP_MST
     </select>
 
-    <!-- From 창고 코드(GEMS_LOCATION)로 ERP 창고/사업장 조회 : PI_FWER(ERP_PLANT), PI_FLGO(ERP_SL) -->
-    <select id="selectCodeMapByLocation" parameterType="map" resultType="map">
+    <!-- 창고 코드(GEMS_LOCATION) + 사업장 코드(GEMS_TO_SITEID)로 ERP 창고/사업장 조회
+         From (LOCATION, REQUEST_SITEID) : PI_FWER(ERP_PLANT), PI_FLGO(ERP_SL)
+         To   (TO_LOCATION, TO_SITEID)   : PI_TWER(ERP_PLANT), PI_TLGO(ERP_SL) -->
+    <select id="selectCodeMap" parameterType="map" resultType="map">
         SELECT DISTINCT ERP_PLANT
              , ERP_SL
           FROM STOCK_CODE_MAP_MST
-         WHERE GEMS_LOCATION = #{p.GEMS_LOCATION}
+         WHERE GEMS_LOCATION  = #{p.GEMS_LOCATION}
+           AND GEMS_TO_SITEID = #{p.GEMS_TO_SITEID}
     </select>
 
     <!-- STOCK_NEW_FCT.LOCATION(GEMS_LOCATION)과 매핑되는 To 사업장 코드 : STOCK_RESTORE_FCT.TO_SITEID -->
@@ -591,14 +594,6 @@
         SELECT DISTINCT GEMS_TO_SITEID
           FROM STOCK_CODE_MAP_MST
          WHERE GEMS_LOCATION = #{p.GEMS_LOCATION}
-    </select>
-
-    <!-- To 사업장 코드(GEMS_TO_SITEID)로 ERP 창고/사업장 조회 : PI_TWER(ERP_PLANT), PI_TLGO(ERP_SL) -->
-    <select id="selectCodeMapBySiteid" parameterType="map" resultType="map">
-        SELECT DISTINCT ERP_PLANT
-             , ERP_SL
-          FROM STOCK_CODE_MAP_MST
-         WHERE GEMS_TO_SITEID = #{p.GEMS_TO_SITEID}
     </select>
 
     <select id="selectMessage" parameterType="map" resultType="string">

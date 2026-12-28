@@ -587,14 +587,10 @@ public class TransferService {
         }
 
         // 2) 코드 매핑 (1:1 매핑이 아닌 필드) : STOCK_CODE_MAP_MST
-        //    From 창고(LOCATION = GEMS_LOCATION) 행 -> PI_FWER = ERP_PLANT, PI_FLGO = ERP_SL
-        //    To 사업장(TO_SITEID = GEMS_TO_SITEID) 행 -> PI_TWER = ERP_PLANT, PI_TLGO = ERP_SL
-        String gemsLocation = str(newRow.get(LOCATION));
-        String gemsToSiteid = str(newRow.get(TO_SITEID));
-        Map<String, Object> fromCode = pickCodeMap(
-                repository.selectCodeMapByLocation(gemsLocation), GEMS_LOCATION, gemsLocation);
-        Map<String, Object> toCode = pickCodeMap(
-                repository.selectCodeMapBySiteid(gemsToSiteid), GEMS_TO_SITEID, gemsToSiteid);
+        //    From : LOCATION(창고) + REQUEST_SITEID(사업장) 행 -> PI_FWER = ERP_PLANT, PI_FLGO = ERP_SL
+        //    To   : TO_LOCATION(창고) + TO_SITEID(사업장) 행   -> PI_TWER = ERP_PLANT, PI_TLGO = ERP_SL
+        Map<String, Object> fromCode = findCodeMap(newRow, LOCATION, REQUEST_SITEID);
+        Map<String, Object> toCode   = findCodeMap(newRow, TO_LOCATION, TO_SITEID);
         mapped.put(PI_FWER, fromCode.get(ERP_PLANT));
         mapped.put(PI_FLGO, fromCode.get(ERP_SL));
         mapped.put(PI_TWER, toCode.get(ERP_PLANT));
@@ -618,6 +614,18 @@ public class TransferService {
                 throw new IllegalStateException("ERP 필수값 누락: " + k);
             }
         }
+    }
+
+    /** 창고 코드 + 사업장 코드가 모두 일치하는 STOCK_CODE_MAP_MST 행의 ERP_PLANT, ERP_SL (없거나 여러 개면 예외) */
+    private Map<String, Object> findCodeMap(Map<String, Object> newRow, String locationField, String siteidField) {
+        String location = str(newRow.get(locationField));
+        String siteid   = str(newRow.get(siteidField));
+        if (isBlank(location) || isBlank(siteid)) {
+            throw new IllegalStateException("코드 매핑 키 누락: " + locationField + "=" + location
+                    + ", " + siteidField + "=" + siteid);
+        }
+        return pickCodeMap(repository.selectCodeMap(location, siteid),
+                locationField + "/" + siteidField, location + "/" + siteid);
     }
 
     /** 코드 매핑 조회 결과가 정확히 1건인지 확인 (없거나 ERP 코드가 여러 개면 ERP_MAPPING ERROR) */

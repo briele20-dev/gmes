@@ -18,6 +18,7 @@ class FollowUpTest extends AbstractTransferTest {
         jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
                 "WH02", "SL02", "2000", "2100");
         Map<String, Object> r = request(oid);
+        r.put("TO_LOCATION", "WH02");
         r.put("TO_SITEID", "SL02");
         requestList(r);
         assertThat(runTransfer()).containsEntry("FULL", 1);
