@@ -99,6 +99,24 @@ class NewTransferTest extends AbstractTransferTest {
     }
 
     @Test
+    @DisplayName("IF-2 승인, IF-3 반려 요청의 siteid 는 REQUEST_SITEID(From 사업장)이다")
+    void requestSiteidOnApproveAndReject() {
+        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
+                "WH02", "SL02", "2000", "2100");
+        Map<String, Object> approved = request("A1");
+        approved.put("TO_SITEID", "SL02");
+        Map<String, Object> rejected = request("A2");
+        rejected.put("TO_SITEID", "SL02");
+        rejected.put("CURBAL", 60);     // 가용재고 부족
+        requestList(approved, rejected);
+
+        assertThat(runTransfer()).containsEntry("FULL", 1).containsEntry("REJECT", 1);
+        assertThat(IF.requests(APPROVE).get(0))
+                .containsEntry("siteid", "SL01").containsEntry("TO_SITEID", "SL02");
+        assertThat(IF.requests(REJECT).get(0)).containsEntry("siteid", "SL01");
+    }
+
+    @Test
     @DisplayName("청구목록이 없으면 NO_DATA 로 끝난다")
     void noData() {
         assertThat(runTransfer()).containsEntry("RESULT", "NO_DATA");

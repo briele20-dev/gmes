@@ -93,12 +93,12 @@ public class TransferIfClient {
      * ========================================================= */
     /**
      * 요청 : TransferConst.BIN_REQUEST_FIELDS (To Bin 은 세 번째 자리를 8 로 바꾼 값)
-     *       + siteid (= TO_SITEID), userid (= "Nanoaxis")
+     *       + siteid (= REQUEST_SITEID, From 사업장), userid (= "Nanoaxis")
      * 응답 : 처리 성공 여부(RESULT_CD), 오류 메시지(RESULT_MSG)
      */
-    public Map<String, Object> approveTransfer(Map<String, Object> req) {
+    public Map<String, Object> approveTransfer(Map<String, Object> req, String requestSiteid) {
         Map<String, Object> body = new LinkedHashMap<String, Object>(req);
-        body.put("siteid", req.get(TransferConst.TO_SITEID));
+        body.put("siteid", requestSiteid);
         body.put("userid", emsUserid);
         return toMap(call(emsBaseUrl + pathApprove, HttpMethod.POST, body));
     }
@@ -106,11 +106,11 @@ public class TransferIfClient {
     /* =========================================================
      * 3. 이체 반려 요청 : 반려사유를 EMS 반려사유 필드(TRANS_REJT_REASON)에 담아 보낸다
      * ========================================================= */
-    public Map<String, Object> rejectTransfer(String partreqOid, String toSiteid, String rejectReason) {
+    public Map<String, Object> rejectTransfer(String partreqOid, String requestSiteid, String rejectReason) {
         Map<String, Object> req = new LinkedHashMap<String, Object>();
         req.put(TransferConst.PARTREQ_OID, partreqOid);
         req.put(TransferConst.TRANS_REJT_REASON, rejectReason);
-        req.put("siteid", toSiteid);      // = TO_SITEID
+        req.put("siteid", requestSiteid);      // = REQUEST_SITEID (From 사업장)
         req.put("userid", emsUserid);
         return toMap(call(emsBaseUrl + pathReject, HttpMethod.POST, req));
     }

@@ -543,10 +543,11 @@ public class TransferService {
             return OUT_ERROR;
         }
         final Map<String, Object> req = TransferStepSupport.buildBinRequest(newRow, qty, approvalBin);
+        final String requestSiteid = str(newRow.get(REQUEST_SITEID));      // IF-02 요청 siteid
         Map<String, Object> res = step.runExternalStep(ctx, STEP_GEMS_APPROVAL,
                 new TransferStepSupport.IfCall() {
                     public Map<String, Object> call() {
-                        return ifClient.approveTransfer(req);
+                        return ifClient.approveTransfer(req, requestSiteid);
                     }
                 });
         return TransferStepSupport.outcome(res, successOutcome);
