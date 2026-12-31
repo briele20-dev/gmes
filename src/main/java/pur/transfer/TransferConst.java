@@ -285,7 +285,7 @@ public final class TransferConst {
     public static final String STEP_RESPONDED = "_RESPONDED"; // 상대 시스템이 응답했는지 (true/false)
     public static final String IF_SUCCESS     = "_SUCCESS";   // 응답의 성공 여부 필드로 판단한 결과 (true/false). 없으면 RESULT_CD 로 판단
 
-    /* IF-02(이체승인), IF-03(이체반려) 응답 키 */
+    /* IF-02(이체승인), IF-03(이체반려), IF-04(To Bin 원복) 응답 키 */
     public static final String EMS_IF_SUCYN = "IF_SUCYN";     // 처리 성공 여부 (Y / N)
     public static final String EMS_IF_MSG   = "IF_MSG";       // 처리 메시지 (message 가 없을 때 사용)
     public static final String EMS_CODE     = "code";         // 응답코드 (성공 200, 실패 예: 203)   -> RESULT_CD

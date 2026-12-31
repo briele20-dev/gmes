@@ -142,10 +142,13 @@ class FollowUpTest extends AbstractTransferTest {
         originalDone("A1");
         followUpList(followUp("A1", 50, 10));
         for (int i = 0; i < 3; i++) {
-            IF.reply(RESTORE, "E", "실패");
+            IF.replyEms(RESTORE, "N", "203", "siteid/userid is required");
         }
 
         assertThat(runFollowUp()).containsEntry("ERROR", 1);
+        assertThat(lastLog("A1", "RETURN")).containsEntry("STEP_CD", "GEMS_RESTORE").containsEntry("STATUS_CD", "ERROR")
+                .containsEntry("RESULT_CD", "203").containsEntry("RESULT_MSG", "siteid/userid is required")
+                .containsEntry("AGENT_ERR_CD", "IF_RESULT_FAIL");
         assertThat(runFollowUp()).containsEntry("ERROR", 1);
         assertThat(runFollowUp()).containsEntry("ERROR_CONFIRMED", 1);
         assertThat(runFollowUp()).containsEntry("SKIP", 1);

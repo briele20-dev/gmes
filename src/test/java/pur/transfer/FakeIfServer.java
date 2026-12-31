@@ -20,7 +20,7 @@ import com.sun.net.httpserver.HttpServer;
 /**
  * EMS / ERP 를 대신하는 로컬 HTTP 서버.
  * 경로별로 응답을 순서대로 예약할 수 있고(reply, replyEms), 예약이 없으면 성공으로 응답한다.
- * 성공 응답 : 2번(승인), 3번(반려)은 IF_SUCYN = Y 형식, 나머지는 RESULT_CD = S.
+ * 성공 응답 : 2번(승인), 3번(반려), 4번(원복)은 IF_SUCYN = Y 형식, 나머지는 RESULT_CD = S.
  * 받은 요청 본문은 경로별로 기록한다(requests).
  */
 class FakeIfServer {
@@ -91,12 +91,12 @@ class FakeIfServer {
         enqueue(path, new Reply(200, body, 0));
     }
 
-    /** 2번(승인), 3번(반려) IF 의 다음 호출 1건의 응답 */
+    /** 2번(승인), 3번(반려), 4번(원복) IF 의 다음 호출 1건의 응답 */
     void replyEms(String path, String sucyn, String code, String message) {
         enqueue(path, new Reply(200, emsBody(sucyn, code, message), 0));
     }
 
-    /** 2번, 3번 IF 응답 본문 */
+    /** 2번, 3번, 4번 IF 응답 본문 */
     static Map<String, Object> emsBody(String sucyn, String code, String message) {
         Map<String, Object> body = new HashMap<String, Object>();
         body.put("IF_SUCYN", sucyn);
@@ -150,7 +150,7 @@ class FakeIfServer {
                 if (body == null) {
                     body = REQUEST_LIST.equals(path) || FOLLOW_UP.equals(path)
                             ? new ArrayList<Object>()
-                            : APPROVE.equals(path) || REJECT.equals(path)
+                            : APPROVE.equals(path) || REJECT.equals(path) || RESTORE.equals(path)
                                     ? emsBody("Y", "200", "SUCCESS") : Map.of("RESULT_CD", "S");
                 }
                 reply = new Reply(200, body, 0);

@@ -237,7 +237,7 @@ public class TransferStepSupport {
     /**
      * IN_PROGRESS 이력 등록 -> IF 호출 -> 결과로 이력 갱신.
      * <ul>
-     *   <li>HTTP 2xx + 성공 RESULT_CD(또는 RESULT_CD 없음) : SUCCESS (IF-02, IF-03 은 IF_SUCYN = Y 일 때만 SUCCESS)</li>
+     *   <li>HTTP 2xx + 성공 RESULT_CD(또는 RESULT_CD 없음) : SUCCESS (IF-02, IF-03, IF-04 는 IF_SUCYN = Y 일 때만 SUCCESS)</li>
      *   <li>실패 RESULT_CD, HTTP 4xx                       : ERROR (상대가 실패로 응답함 -> 반려 대상)</li>
      *   <li>HTTP 5xx, 연결 실패                             : ERROR (상대 장애 -> 반려하지 않음)</li>
      *   <li>응답 대기 중 타임아웃 (상대 처리 여부 모름)     : UNKNOWN</li>
@@ -264,7 +264,7 @@ public class TransferStepSupport {
             responded = true;
             resultCd  = str(res.get(RESULT_CD));
             resultMsg = str(res.get(RESULT_MSG));
-            // 응답에 성공 여부 필드가 있는 IF(IF-02, IF-03)는 그 값으로, 나머지는 RESULT_CD 로 판단
+            // 응답에 성공 여부 필드가 있는 IF(IF-02, IF-03, IF-04)는 그 값으로, 나머지는 RESULT_CD 로 판단
             Object success = res.get(IF_SUCCESS);
             boolean ok = success instanceof Boolean ? (Boolean) success : isSuccessCode(resultCd);
             status = ok ? STATUS_SUCCESS : STATUS_ERROR;
@@ -277,8 +277,9 @@ public class TransferStepSupport {
             errCd     = e.getRawStatusCode() < 500 ? ERR_IF_HTTP_4XX : ERR_IF_HTTP_5XX;
             resultCd  = String.valueOf(e.getRawStatusCode());
             resultMsg = e.getResponseBodyAsString();
-            // IF-02, IF-03 : 본문에 EMS 응답코드/메시지가 있으면 그 값을 저장 (HTTP 오류 구분은 AGENT_ERR_CD 로 남는다)
-            if (STEP_GEMS_APPROVAL.equals(stepCd) || STEP_GEMS_REJECT.equals(stepCd)) {
+            // IF-02, IF-03, IF-04 : 본문에 EMS 응답코드/메시지가 있으면 그 값을 저장 (HTTP 오류 구분은 AGENT_ERR_CD 로 남는다)
+            if (STEP_GEMS_APPROVAL.equals(stepCd) || STEP_GEMS_REJECT.equals(stepCd)
+                    || STEP_GEMS_RESTORE.equals(stepCd)) {
                 Map<String, Object> ems = TransferIfClient.parseEmsError(e.getResponseBodyAsByteArray());
                 if (ems != null) {
                     resultCd  = isBlank(str(ems.get(RESULT_CD))) ? resultCd : str(ems.get(RESULT_CD));

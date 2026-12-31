@@ -123,10 +123,10 @@ public class TransferIfClient {
     /* =========================================================
      * 4. To Bin 원복 요청 (ERP 역이체 성공 후)
      *    요청 : TransferConst.BIN_REQUEST_FIELDS (TO_BIN = 변경한 To Bin, TRANS_QTY = 역이체 수량)
-     *    응답 : 처리 성공 여부(RESULT_CD), 오류 메시지(RESULT_MSG)
+     *    응답 : 2번과 같음 (toEmsResult 로 변환)
      * ========================================================= */
     public Map<String, Object> restoreToBin(Map<String, Object> req) {
-        return toMap(call(emsBaseUrl + pathRestoreBin, HttpMethod.POST, req));
+        return toEmsResult(call(emsBaseUrl + pathRestoreBin, HttpMethod.POST, req));
     }
 
     /* =========================================================
@@ -174,7 +174,7 @@ public class TransferIfClient {
     }
 
     /**
-     * IF-02 / IF-03 응답을 공통 결과 키로 바꾼다.
+     * IF-02 / IF-03 / IF-04 응답을 공통 결과 키로 바꾼다.
      * <pre>
      *   code              -> RESULT_CD
      *   message (IF_MSG)  -> RESULT_MSG
@@ -200,7 +200,7 @@ public class TransferIfClient {
     }
 
     /**
-     * IF-02 / IF-03 이 HTTP 4xx, 5xx 로 응답했을 때 본문(JSON)의 code, message.
+     * IF-02 / IF-03 / IF-04 가 HTTP 4xx, 5xx 로 응답했을 때 본문(JSON)의 code, message.
      * 본문이 JSON 객체가 아니거나 code, message(IF_MSG)가 모두 없으면 null (호출 측이 HTTP 상태코드와 본문을 저장한다).
      */
     static Map<String, Object> parseEmsError(byte[] body) {
