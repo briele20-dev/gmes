@@ -56,7 +56,10 @@ EMS(Equipment Management System)와 ERP를 연동하는 재고이체 구매 Agen
 
 - To Bin 변경 규칙: `-`로 나눈 세 번째 자리 값을 `8`로 바꿉니다. 예) `TB-01-1-55` → `TB-01-8-55`. 세 번째 자리가 없으면 그 단계는 ERROR입니다.
 - 1번 IF는 요청 본문(`siteid`)이 생겨 기본 HTTP 메서드를 POST로 보냅니다 (`transfer.temp.request-list-method`, GET이면 본문 없이 호출). `siteid` 값은 `transfer.temp.request-siteid`, 2·3번의 `userid`는 `transfer.if.ems.userid`로 바꿉니다. 2·3번의 `siteid`는 From 사업장(`REQUEST_SITEID`)이며, 3번은 `STOCK_NEW_FCT.REQUEST_SITEID`를 조회해 넣습니다.
-- 응답의 처리 성공 여부는 `RESULT_CD`, 오류 메시지는 `RESULT_MSG`로 받는다고 가정했습니다.
+- 2·3번(승인, 반려) 응답은 `IF_SUCYN`, `IF_MSG`, `code`, `message`, `result`입니다. `IF_SUCYN = Y`일 때만 성공이고, `N`이거나 값이 없으면 실패입니다. `code`는 `RESULT_CD`, `message`(없으면 `IF_MSG`)는 `RESULT_MSG`로 `STOCK_PROCESS_FCT`에 저장합니다 (`TransferIfClient.toEmsResult`).
+  - 성공: `{"IF_SUCYN":"Y","IF_MSG":"SUCCESS","code":"200","message":"SUCCESS","result":{}}`
+  - 실패: `{"IF_SUCYN":"N","IF_MSG":"siteid/userid is required","code":"203","message":"siteid/userid is required","result":null}`
+- 4·7번 응답의 처리 성공 여부는 `RESULT_CD`, 오류 메시지는 `RESULT_MSG`로 받는다고 가정했습니다.
 
 - `RestTemplate`으로 JSON을 주고받습니다. 연결 타임아웃은 5초, 응답 타임아웃은 30초입니다.
 - 1번과 5번 IF 응답은 배열(`[...]`)로 오든 `{"list"|"data"|"result": [...]}` 형태로 오든 모두 List로 바꿉니다.
@@ -276,12 +279,12 @@ ERP에는 `ERP_REQUEST_FIELDS`에 정의한 `PARTREQ_OID`와 PI_* 필드 10개�
 
 | 결과 | 상태 | 반려 대상 |
 |---|---|---|
-| HTTP 2xx, RESULT_CD가 성공 코드(S, SUCCESS, 0000, 200)이거나 없음 | SUCCESS | - |
-| HTTP 2xx + 실패 RESULT_CD, HTTP 4xx (상대가 실패로 응답) | ERROR | 예 |
+| HTTP 2xx, RESULT_CD가 성공 코드(S, SUCCESS, 0000, 200)이거나 없음 (2·3번 IF는 `IF_SUCYN = Y`) | SUCCESS | - |
+| HTTP 2xx + 실패 RESULT_CD (2·3번 IF는 `IF_SUCYN`이 Y가 아님), HTTP 4xx (상대가 실패로 응답) | ERROR | 예 |
 | HTTP 5xx, 연결 실패 (상대 장애) | ERROR | 아니요 (다음 배치 때 재시도) |
 | 요청 후 응답 대기 중 타임아웃 (상대 처리 여부를 모름) | UNKNOWN | 아니요 (다음 배치 때 재시도) |
 
-- 응답의 `RESULT_CD`, `RESULT_MSG`를 이력에 저장합니다.
+- 응답의 `RESULT_CD`, `RESULT_MSG`를 이력에 저장합니다. 2·3번 IF는 `code`, `message`를 저장하며, HTTP 4xx/5xx여도 본문에 `code`, `message`가 있으면 그 값을 저장합니다(없으면 HTTP 상태코드와 본문).
 - `AGENT_REJT_REASON`은 Agent가 작성한 사유 문구이며 다음 이력에 저장합니다. 그 외 이력에서는 비워 둡니다.
   - `REJECTED`: 반려사유(담당자에게 전송할 문구). `MSG_TYPE_CD = INTERNAL`(Agent 내부 반려) 또는 `EXTERNAL`(IF 응답 반려) 문구
   - `ERROR`, `UNKNOWN`(`AGENT_ERR_CD`를 저장하는 이력): `STOCK_MSG_MAP_MST`의 `MSG_TYPE_CD = COMMON`, `MSG_CD = ERROR` 문구
@@ -674,7 +677,7 @@ H2는 Oracle과 완전히 같지 않으므로 운영 반영 전에 실제 Oracle
 - **FOLLOWUP_ID 채번**: EMS가 후속처리 키를 주지 않아 Agent가 `SEQ_STOCK_FOLLOWUP_ID`로 채번합니다.
 - **STOCK_NEW_FCT 변경으로 빠진 컬럼**: `DELIVERY_QTY`, `RETURN_QTY`는 `STOCK_FU_FCT`(`YE_DELIVERYQTY`, `YE_RTNQTY`)로 옮겼습니다.
 - **2·4번 IF 요청 필드**: 전달받은 요청 필드 목록(PARTREQ_OID, TRANS_QTY, TO_BIN, TO_BASKET, TRANS_COST, TO_SITEID, LOCATION, TRANS_REQBY_NM)을 2번과 4번 IF에 같이 썼습니다. 4번 IF의 TO_BIN은 "변경한 To Bin"이라서 세 번째 자리를 8로 바꾼 값(현재 재고가 있는 Bin)을 보냅니다. 원래 Bin을 보내야 하면 알려주세요.
-- **2·4번 IF 응답 키**: 처리 성공 여부는 `RESULT_CD`, 오류 메시지는 `RESULT_MSG`라고 가정했습니다.
+- **4번 IF 응답 키**: 처리 성공 여부는 `RESULT_CD`, 오류 메시지는 `RESULT_MSG`라고 가정했습니다.
 - **3번 IF 요청 키**: 반려사유를 EMS 반려사유 필드명(`TRANS_REJT_REASON`)으로 보냅니다. 이전에는 `REJECT_REASON`이었습니다.
 - **ERP 이체 실패 시 반려**: ERP가 실패로 응답하면 반려합니다. 반려하면 다음 실행 때 같은 건이 중복으로 처리되므로, ERP 쪽 문제를 고친 뒤 재처리하려면 이력을 정리해야 합니다.
 - **후속처리 반려**: 3번 IF는 PARTREQ_OID 단위라서, 후속처리 반려가 EMS에서 원래 청구 건에 어떻게 반영되는지 확인이 필요합니다.

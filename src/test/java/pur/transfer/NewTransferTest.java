@@ -289,10 +289,14 @@ class NewTransferTest extends AbstractTransferTest {
     @DisplayName("EMS 승인 실패 : 다음 실행 때 승인만 재시도하고 ERP 이체는 다시 보내지 않는다")
     void approvalFailThenResume() {
         requestList(request("A1"));
-        IF.reply(APPROVE, "E", "잠시 후 재시도");
+        IF.replyEms(APPROVE, "N", "203", "siteid/userid is required");
 
         assertThat(runTransfer()).containsEntry("ERROR", 1);
+        assertThat(lastLog("A1", NEW)).containsEntry("STEP_CD", "GEMS_APPROVAL").containsEntry("STATUS_CD", "ERROR")
+                .containsEntry("RESULT_CD", "203").containsEntry("RESULT_MSG", "siteid/userid is required")
+                .containsEntry("AGENT_ERR_CD", "IF_RESULT_FAIL");
         assertThat(runTransfer()).containsEntry("RESUME", 1);
+        assertThat(lastLog("A1", NEW)).containsEntry("RESULT_CD", "200").containsEntry("RESULT_MSG", "SUCCESS");
 
         assertThat(steps("A1")).endsWith("ERP_TRANSFER:SUCCESS", "GEMS_APPROVAL:ERROR", "GEMS_APPROVAL:SUCCESS");
         assertThat(IF.requests(ERP)).hasSize(1);
@@ -312,6 +316,42 @@ class NewTransferTest extends AbstractTransferTest {
         assertThat(IF.requests(ERP)).hasSize(1);
         assertThat(IF.requests(REJECT)).hasSize(2).extracting(r -> r.get("TRANS_REJT_REASON"))
                 .containsExactly("자재 잠김", "자재 잠김");
+    }
+
+    @Test
+    @DisplayName("EMS 반려 실패 응답(IF_SUCYN = N) : 응답코드와 메시지를 저장하고 다음 실행 때 재시도한다")
+    void rejectFailResponse() {
+        requestList(request("A1"));
+        IF.reply(ERP, "E", "자재 잠김");
+        IF.replyEms(REJECT, "N", "203", "siteid/userid is required");
+
+        assertThat(runTransfer()).containsEntry("ERROR", 1);
+        assertThat(lastLog("A1", NEW)).containsEntry("STEP_CD", "GEMS_REJECT").containsEntry("STATUS_CD", "ERROR")
+                .containsEntry("RESULT_CD", "203").containsEntry("RESULT_MSG", "siteid/userid is required")
+                .containsEntry("AGENT_ERR_CD", "IF_RESULT_FAIL");
+        assertThat(runTransfer()).containsEntry("RESUME", 1);
+    }
+
+    @Test
+    @DisplayName("EMS 승인 HTTP 4xx : 본문의 code, message 를 저장한다")
+    void approvalHttp4xxBody() {
+        requestList(request("A1"));
+        IF.replyBody(APPROVE, 400, FakeIfServer.emsBody("N", "203", "siteid/userid is required"));
+
+        assertThat(runTransfer()).containsEntry("ERROR", 1);
+        assertThat(lastLog("A1", NEW)).containsEntry("STATUS_CD", "ERROR").containsEntry("RESULT_CD", "203")
+                .containsEntry("RESULT_MSG", "siteid/userid is required").containsEntry("AGENT_ERR_CD", "IF_HTTP_4XX");
+    }
+
+    @Test
+    @DisplayName("EMS 승인 응답에 IF_SUCYN 이 없으면 성공으로 처리하지 않는다")
+    void approvalWithoutSucyn() {
+        requestList(request("A1"));
+        IF.replyBody(APPROVE, 200, new java.util.HashMap<String, Object>());
+
+        assertThat(runTransfer()).containsEntry("ERROR", 1);
+        assertThat(lastLog("A1", NEW)).containsEntry("STEP_CD", "GEMS_APPROVAL").containsEntry("STATUS_CD", "ERROR");
+        assertThat((String) lastLog("A1", NEW).get("RESULT_MSG")).contains("IF_SUCYN 없음");
     }
 
     @Test
