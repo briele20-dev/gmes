@@ -85,7 +85,7 @@ public class TransferStepSupport {
 
     /**
      * 기술 오류 이력의 AGENT_REJT_REASON 문구.
-     * 사유가 따로 넘어오면 그대로 쓰고, 없을 때 STATUS_CD 로 STOCK_MSG_MAP_MST(MSG_TYPE_CD = ERROR) 문구를 쓴다.
+     * 사유가 따로 넘어오면 그대로 쓰고, 없을 때 STATUS_CD 로 STOCK_MSG_MAP_MST(MSG_TYPE_CD = COMMON) 문구를 쓴다.
      *   ERROR, UNKNOWN(AGENT_ERR_CD 저장 건) : MSG_CD = ERROR
      *   ERROR_CONFIRMED (재시도 초과 최종 오류) : MSG_CD = ERROR_CONFIRMED
      * 그 외 상태는 넘어온 값을 그대로 쓴다 (REJECTED 의 반려사유 등).
@@ -105,7 +105,7 @@ public class TransferStepSupport {
 
     private String errorMessage(String msgCd, String defaultText) {
         try {
-            String text = repository.selectMessage(MSG_TYPE_ERROR, msgCd);
+            String text = repository.selectMessage(MSG_TYPE_COMMON, msgCd);
             return isBlank(text) ? defaultText : text;
         } catch (RuntimeException e) {
             LOG.warn("[TRANSFER] 오류 문구 조회 실패 MSG_CD={}", msgCd, e);
@@ -237,7 +237,7 @@ public class TransferStepSupport {
     /**
      * IN_PROGRESS 이력 등록 -> IF 호출 -> 결과로 이력 갱신.
      * <ul>
-     *   <li>HTTP 2xx + 성공 RESULT_CD(또는 RESULT_CD 없음) : SUCCESS</li>
+     *   <li>HTTP 2xx + 성공 RESULT_CD(또는 RESULT_CD 없음) : SUCCESS (IF-02, IF-03, IF-04 는 IF_SUCYN = Y 일 때만 SUCCESS)</li>
      *   <li>실패 RESULT_CD, HTTP 4xx                       : ERROR (상대가 실패로 응답함 -> 반려 대상)</li>
      *   <li>HTTP 5xx, 연결 실패                             : ERROR (상대 장애 -> 반려하지 않음)</li>
      *   <li>응답 대기 중 타임아웃 (상대 처리 여부 모름)     : UNKNOWN</li>
@@ -264,7 +264,10 @@ public class TransferStepSupport {
             responded = true;
             resultCd  = str(res.get(RESULT_CD));
             resultMsg = str(res.get(RESULT_MSG));
-            status = isSuccessCode(resultCd) ? STATUS_SUCCESS : STATUS_ERROR;
+            // 응답에 성공 여부 필드가 있는 IF(IF-02, IF-03, IF-04)는 그 값으로, 나머지는 RESULT_CD 로 판단
+            Object success = res.get(IF_SUCCESS);
+            boolean ok = success instanceof Boolean ? (Boolean) success : isSuccessCode(resultCd);
+            status = ok ? STATUS_SUCCESS : STATUS_ERROR;
             errCd  = STATUS_SUCCESS.equals(status) ? null : ERR_IF_RESULT_FAIL;
         } catch (RestClientResponseException e) {
             // 4xx : 상대가 요청을 거절한 것 -> 반려 대상
@@ -274,6 +277,15 @@ public class TransferStepSupport {
             errCd     = e.getRawStatusCode() < 500 ? ERR_IF_HTTP_4XX : ERR_IF_HTTP_5XX;
             resultCd  = String.valueOf(e.getRawStatusCode());
             resultMsg = e.getResponseBodyAsString();
+            // IF-02, IF-03, IF-04 : 본문에 EMS 응답코드/메시지가 있으면 그 값을 저장 (HTTP 오류 구분은 AGENT_ERR_CD 로 남는다)
+            if (STEP_GEMS_APPROVAL.equals(stepCd) || STEP_GEMS_REJECT.equals(stepCd)
+                    || STEP_GEMS_RESTORE.equals(stepCd)) {
+                Map<String, Object> ems = TransferIfClient.parseEmsError(e.getResponseBodyAsByteArray());
+                if (ems != null) {
+                    resultCd  = isBlank(str(ems.get(RESULT_CD))) ? resultCd : str(ems.get(RESULT_CD));
+                    resultMsg = str(ems.get(RESULT_MSG));
+                }
+            }
         } catch (ResourceAccessException e) {
             status    = isReadTimeout(e) ? STATUS_UNKNOWN : STATUS_ERROR;
             errCd     = STATUS_UNKNOWN.equals(status) ? ERR_IF_TIMEOUT : ERR_IF_CONN_FAIL;
@@ -345,11 +357,11 @@ public class TransferStepSupport {
      */
     public String reject(Map<String, Object> ctx, final String reason) {
         final String oid = str(ctx.get(PARTREQ_OID));
-        // IF-03 요청 siteid : STOCK_NEW_FCT.TO_SITEID (INTAKE 에서 적재된 값)
-        final String toSiteid = str(repository.selectNewByOid(oid).get(TO_SITEID));
+        // IF-03 요청 siteid : STOCK_NEW_FCT.REQUEST_SITEID (INTAKE 에서 적재된 값)
+        final String requestSiteid = str(repository.selectNewByOid(oid).get(REQUEST_SITEID));
         Map<String, Object> res = runExternalStep(ctx, STEP_GEMS_REJECT, new IfCall() {
             public Map<String, Object> call() {
-                return ifClient.rejectTransfer(oid, toSiteid, reason);
+                return ifClient.rejectTransfer(oid, requestSiteid, reason);
             }
         });
         return outcome(res, OUT_REJECT);
@@ -361,8 +373,7 @@ public class TransferStepSupport {
      *   <li>ERROR_CONFIRMED (재시도 초과) : 반려하지 않고 종료</li>
      *   <li>UNKNOWN (응답 대기 중 타임아웃) : 상대가 처리했을 수 있으므로 반려하지 않는다 -> UNKNOWN (다음 배치 때 재시도)</li>
      *   <li>상대가 응답하지 않은 ERROR (연결 실패, 5xx 등) : 반려하지 않는다 -> ERROR (다음 배치 때 재시도)</li>
-     *   <li>상대가 실패로 응답 : 응답 메시지가 있으면 그 메시지를, 없으면 STOCK_MSG_MAP_MST 문구를
-     *       반려사유로 정하고, 실패한 단계의 STOCK_PROCESS_FCT 이력을 REJECTED 로 바꿔 반려사유를 저장한다.
+     *   <li>상대가 실패로 응답 : externalReason 문구를 반려사유로 정하고, 실패한 단계의 STOCK_PROCESS_FCT 이력을 REJECTED 로 바꿔 반려사유를 저장한다.
      *       신규이체는 이어서 EMS 에 반려 요청을 보내고, 후속처리는 EMS 로 보내지 않고 이력에만 남긴다.</li>
      * </ul>
      */
@@ -380,7 +391,7 @@ public class TransferStepSupport {
         }
 
         String resultMsg = str(stepResult.get(RESULT_MSG));
-        String reason = isBlank(resultMsg) ? message(MSG_TYPE_REJECT, msgCd, defaultMsg) : resultMsg;
+        String reason = externalReason(str(stepResult.get(RESULT_CD)), resultMsg, msgCd, defaultMsg);
 
         // 실패한 단계 이력을 REJECTED 로 바꾸고 반려사유 저장 (응답코드/메시지는 그대로)
         Object logId = stepResult.get(LOG_ID);
@@ -388,6 +399,20 @@ public class TransferStepSupport {
             updateLog(ctx, Long.valueOf(logId.toString()), STATUS_REJECTED, str(stepResult.get(RESULT_CD)), resultMsg, reason);
         }
         return rejectOrRecord(ctx, reason);
+    }
+
+    /**
+     * IF 응답 업무 반려의 반려사유 (STOCK_MSG_MAP_MST MSG_TYPE_CD = EXTERNAL).
+     *   1) 응답코드(RESULT_CD, HTTP 4xx 는 HTTP 상태코드)로 등록된 문구
+     *   2) 상대가 보낸 응답 메시지
+     *   3) 단계별 문구 (ERP_FAIL / REVERSE_FAIL, 없으면 기본 문구)
+     */
+    private String externalReason(String resultCd, String resultMsg, String msgCd, String defaultMsg) {
+        String mapped = isBlank(resultCd) ? null : message(MSG_TYPE_EXTERNAL, resultCd, null);
+        if (!isBlank(mapped)) {
+            return mapped;
+        }
+        return isBlank(resultMsg) ? message(MSG_TYPE_EXTERNAL, msgCd, defaultMsg) : resultMsg;
     }
 
     /** 신규이체는 EMS 에 반려 요청, 후속처리(반품, 택배 0건)는 전송하지 않고 이력에만 저장 */

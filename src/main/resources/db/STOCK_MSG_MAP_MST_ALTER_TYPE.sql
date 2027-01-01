@@ -1,0 +1,37 @@
+-- =====================================================================
+-- STOCK_MSG_MAP_MST 메시지 유형(MSG_TYPE_CD) 변경 (이미 데이터가 있는 DB용)
+--   REJECT -> INTERNAL : Agent 내부 업무 반려
+--   REJECT -> EXTERNAL : IF 응답 업무 반려 (ERP_FAIL, REVERSE_FAIL)
+--   ERROR  -> COMMON   : 기술 오류 안내 문구
+--   MANUAL, ERROR_CD 는 그대로 둔다. 등록된 문구(MSG_TEXT)는 바꾸지 않는다.
+--
+-- 새로 만드는 DB 는 STOCK_TRANSFER_DDL.sql 만 실행하면 되고 이 파일은 필요 없다.
+-- 새 애플리케이션 배포와 같이 반영한다 (유형이 맞지 않는 동안에는 코드의 기본 문구가 쓰인다).
+-- 여러 번 실행해도 된다. 새 유형의 행이 이미 있으면 이전 행을 옮기지 않으므로 마지막 조회로 확인한다.
+-- =====================================================================
+WHENEVER SQLERROR EXIT FAILURE ROLLBACK
+
+UPDATE STOCK_MSG_MAP_MST T
+   SET T.MSG_TYPE_CD = 'INTERNAL', T.ETL_DT = SYSTIMESTAMP
+ WHERE T.MSG_TYPE_CD = 'REJECT'
+   AND T.MSG_CD IN ('DUPLICATE', 'NO_STOCK', 'INVALID_QTY', 'SHORT_STOCK', 'ORIGINAL_NOT_FOUND', 'MAPPING_FAIL', 'STOCK_CHECK', 'ERP_MAPPING', 'ORIGINAL_TRANSFER_CHECK')
+   AND NOT EXISTS (SELECT 1 FROM STOCK_MSG_MAP_MST N WHERE N.MSG_TYPE_CD = 'INTERNAL' AND N.MSG_CD = T.MSG_CD);
+
+UPDATE STOCK_MSG_MAP_MST T
+   SET T.MSG_TYPE_CD = 'EXTERNAL', T.ETL_DT = SYSTIMESTAMP
+ WHERE T.MSG_TYPE_CD = 'REJECT'
+   AND T.MSG_CD IN ('ERP_FAIL', 'REVERSE_FAIL')
+   AND NOT EXISTS (SELECT 1 FROM STOCK_MSG_MAP_MST N WHERE N.MSG_TYPE_CD = 'EXTERNAL' AND N.MSG_CD = T.MSG_CD);
+
+UPDATE STOCK_MSG_MAP_MST T
+   SET T.MSG_TYPE_CD = 'COMMON', T.ETL_DT = SYSTIMESTAMP
+ WHERE T.MSG_TYPE_CD = 'ERROR'
+   AND T.MSG_CD IN ('ERROR', 'ERROR_CONFIRMED')
+   AND NOT EXISTS (SELECT 1 FROM STOCK_MSG_MAP_MST N WHERE N.MSG_TYPE_CD = 'COMMON' AND N.MSG_CD = T.MSG_CD);
+
+COMMIT;
+
+-- 결과 확인 : REJECT / ERROR 유형이 남아 있지 않아야 한다
+SELECT MSG_TYPE_CD, MSG_CD, MSG_TEXT
+  FROM STOCK_MSG_MAP_MST
+ ORDER BY MSG_TYPE_CD, MSG_CD;

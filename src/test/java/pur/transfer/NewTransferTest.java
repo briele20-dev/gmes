@@ -75,6 +75,48 @@ class NewTransferTest extends AbstractTransferTest {
     }
 
     @Test
+    @DisplayName("From/To 창고·사업장의 코드와 명을 STOCK_NEW_FCT 에 적재하고, 창고/사업장 코드로 ERP 코드를 매핑한다")
+    void locationColumns() {
+        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
+                "WH02", "SL02", "2000", "2100");
+        Map<String, Object> r = request("A1");
+        r.put("LOCATION_NM", "창고01");
+        r.put("REQUEST_SITEID", "SL01");
+        r.put("REQUEST_SITEID_NM", "사업장01");
+        r.put("TO_LOCATION", "WH02");
+        r.put("TO_LOCATION_NM", "창고02");
+        r.put("TO_SITEID", "SL02");
+        requestList(r);
+
+        assertThat(runTransfer()).containsEntry("FULL", 1);
+
+        assertThat(jdbc.queryForMap("SELECT * FROM STOCK_NEW_FCT WHERE PARTREQ_OID = 'A1'"))
+                .containsEntry("LOCATION", "WH01").containsEntry("LOCATION_NM", "창고01")
+                .containsEntry("REQUEST_SITEID", "SL01").containsEntry("REQUEST_SITEID_NM", "사업장01")
+                .containsEntry("TO_LOCATION", "WH02").containsEntry("TO_LOCATION_NM", "창고02");
+        assertThat(IF.requests(ERP).get(0)).containsEntry("PI_FWER", "1000").containsEntry("PI_FLGO", "1100")
+                .containsEntry("PI_TWER", "2000").containsEntry("PI_TLGO", "2100");
+    }
+
+    @Test
+    @DisplayName("IF-2 승인, IF-3 반려 요청의 siteid 는 REQUEST_SITEID(From 사업장)이다")
+    void requestSiteidOnApproveAndReject() {
+        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
+                "WH02", "SL02", "2000", "2100");
+        Map<String, Object> approved = request("A1");
+        approved.put("TO_SITEID", "SL02");
+        Map<String, Object> rejected = request("A2");
+        rejected.put("TO_SITEID", "SL02");
+        rejected.put("CURBAL", 60);     // 가용재고 부족
+        requestList(approved, rejected);
+
+        assertThat(runTransfer()).containsEntry("FULL", 1).containsEntry("REJECT", 1);
+        assertThat(IF.requests(APPROVE).get(0))
+                .containsEntry("siteid", "SL01").containsEntry("TO_SITEID", "SL02");
+        assertThat(IF.requests(REJECT).get(0)).containsEntry("siteid", "SL01");
+    }
+
+    @Test
     @DisplayName("청구목록이 없으면 NO_DATA 로 끝난다")
     void noData() {
         assertThat(runTransfer()).containsEntry("RESULT", "NO_DATA");
@@ -97,6 +139,40 @@ class NewTransferTest extends AbstractTransferTest {
     }
 
     @Test
+    @DisplayName("창고는 ERP_PLANT, 사업장은 ERP_SL 을 각각 찾는다 : 조합이 한 행에 없어도 매핑된다")
+    void codeMapSeparately() {
+        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
+                "WH02", "SL02", "2000", "2100");
+        Map<String, Object> r = request("A1");
+        r.put("REQUEST_SITEID", "SL02");
+        r.put("TO_LOCATION", "WH02");
+        requestList(r);
+
+        assertThat(runTransfer()).containsEntry("FULL", 1);
+        assertThat(IF.requests(ERP).get(0)).containsEntry("PI_FWER", "1000").containsEntry("PI_FLGO", "2100")
+                .containsEntry("PI_TWER", "2000").containsEntry("PI_TLGO", "1100");
+    }
+
+    @Test
+    @DisplayName("코드가 비어 있거나 한 창고에 ERP_PLANT 가 여러 개면 반려한다")
+    void codeMapBlankOrAmbiguous() {
+        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
+                "WH03", "SL03", "3000", "3100");
+        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
+                "WH03", "SL04", "3001", "3100");
+        Map<String, Object> blank = request("A1");
+        blank.remove("REQUEST_SITEID");
+        Map<String, Object> ambiguous = request("A2");
+        ambiguous.put("TO_LOCATION", "WH03");
+        requestList(blank, ambiguous);
+
+        assertThat(runTransfer()).containsEntry("REJECT", 2);
+        assertThat(steps("A1")).endsWith("ERP_MAPPING:REJECTED", "GEMS_REJECT:SUCCESS");
+        assertThat(steps("A2")).endsWith("ERP_MAPPING:REJECTED", "GEMS_REJECT:SUCCESS");
+        assertThat(IF.requests(ERP)).isEmpty();
+    }
+
+    @Test
     @DisplayName("코드 매핑 없음 : ERP 를 호출하지 않고 반려한다")
     void codeMapMissing() {
         Map<String, Object> r = request("A1");
@@ -106,6 +182,24 @@ class NewTransferTest extends AbstractTransferTest {
         assertThat(runTransfer()).containsEntry("REJECT", 1);
         assertThat(steps("A1")).endsWith("ERP_MAPPING:REJECTED", "GEMS_REJECT:SUCCESS");
         assertThat(IF.requests(ERP)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("ERP 실패 응답코드가 EXTERNAL 로 등록돼 있으면 그 문구로 반려하고, 응답 메시지는 RESULT_MSG 에 남긴다")
+    void erpFailExternalMessage() {
+        jdbc.update("INSERT INTO STOCK_MSG_MAP_MST (MSG_TYPE_CD, MSG_CD, MSG_TEXT) VALUES ('EXTERNAL', '201', '문구 201')");
+        jdbc.update("INSERT INTO STOCK_MSG_MAP_MST (MSG_TYPE_CD, MSG_CD, MSG_TEXT) VALUES ('EXTERNAL', '401', '문구 401')");
+        requestList(request("A1"), request("A2"));
+        IF.reply(ERP, "201", "원본 메시지");
+        IF.replyHttp(ERP, 401, "Unauthorized");
+
+        assertThat(runTransfer()).containsEntry("REJECT", 2);
+
+        assertThat(IF.requests(REJECT)).extracting(r -> r.get("TRANS_REJT_REASON")).containsExactly("문구 201", "문구 401");
+        assertThat(jdbc.queryForMap("SELECT RESULT_CD, RESULT_MSG, AGENT_REJT_REASON FROM STOCK_PROCESS_FCT "
+                + "WHERE PARTREQ_OID = 'A1' AND STEP_CD = 'ERP_TRANSFER'"))
+                .containsEntry("RESULT_CD", "201").containsEntry("RESULT_MSG", "원본 메시지")
+                .containsEntry("AGENT_REJT_REASON", "문구 201");
     }
 
     @Test
@@ -195,10 +289,14 @@ class NewTransferTest extends AbstractTransferTest {
     @DisplayName("EMS 승인 실패 : 다음 실행 때 승인만 재시도하고 ERP 이체는 다시 보내지 않는다")
     void approvalFailThenResume() {
         requestList(request("A1"));
-        IF.reply(APPROVE, "E", "잠시 후 재시도");
+        IF.replyEms(APPROVE, "N", "203", "siteid/userid is required");
 
         assertThat(runTransfer()).containsEntry("ERROR", 1);
+        assertThat(lastLog("A1", NEW)).containsEntry("STEP_CD", "GEMS_APPROVAL").containsEntry("STATUS_CD", "ERROR")
+                .containsEntry("RESULT_CD", "203").containsEntry("RESULT_MSG", "siteid/userid is required")
+                .containsEntry("AGENT_ERR_CD", "IF_RESULT_FAIL");
         assertThat(runTransfer()).containsEntry("RESUME", 1);
+        assertThat(lastLog("A1", NEW)).containsEntry("RESULT_CD", "200").containsEntry("RESULT_MSG", "SUCCESS");
 
         assertThat(steps("A1")).endsWith("ERP_TRANSFER:SUCCESS", "GEMS_APPROVAL:ERROR", "GEMS_APPROVAL:SUCCESS");
         assertThat(IF.requests(ERP)).hasSize(1);
@@ -218,6 +316,42 @@ class NewTransferTest extends AbstractTransferTest {
         assertThat(IF.requests(ERP)).hasSize(1);
         assertThat(IF.requests(REJECT)).hasSize(2).extracting(r -> r.get("TRANS_REJT_REASON"))
                 .containsExactly("자재 잠김", "자재 잠김");
+    }
+
+    @Test
+    @DisplayName("EMS 반려 실패 응답(IF_SUCYN = N) : 응답코드와 메시지를 저장하고 다음 실행 때 재시도한다")
+    void rejectFailResponse() {
+        requestList(request("A1"));
+        IF.reply(ERP, "E", "자재 잠김");
+        IF.replyEms(REJECT, "N", "203", "siteid/userid is required");
+
+        assertThat(runTransfer()).containsEntry("ERROR", 1);
+        assertThat(lastLog("A1", NEW)).containsEntry("STEP_CD", "GEMS_REJECT").containsEntry("STATUS_CD", "ERROR")
+                .containsEntry("RESULT_CD", "203").containsEntry("RESULT_MSG", "siteid/userid is required")
+                .containsEntry("AGENT_ERR_CD", "IF_RESULT_FAIL");
+        assertThat(runTransfer()).containsEntry("RESUME", 1);
+    }
+
+    @Test
+    @DisplayName("EMS 승인 HTTP 4xx : 본문의 code, message 를 저장한다")
+    void approvalHttp4xxBody() {
+        requestList(request("A1"));
+        IF.replyBody(APPROVE, 400, FakeIfServer.emsBody("N", "203", "siteid/userid is required"));
+
+        assertThat(runTransfer()).containsEntry("ERROR", 1);
+        assertThat(lastLog("A1", NEW)).containsEntry("STATUS_CD", "ERROR").containsEntry("RESULT_CD", "203")
+                .containsEntry("RESULT_MSG", "siteid/userid is required").containsEntry("AGENT_ERR_CD", "IF_HTTP_4XX");
+    }
+
+    @Test
+    @DisplayName("EMS 승인 응답에 IF_SUCYN 이 없으면 성공으로 처리하지 않는다")
+    void approvalWithoutSucyn() {
+        requestList(request("A1"));
+        IF.replyBody(APPROVE, 200, new java.util.HashMap<String, Object>());
+
+        assertThat(runTransfer()).containsEntry("ERROR", 1);
+        assertThat(lastLog("A1", NEW)).containsEntry("STEP_CD", "GEMS_APPROVAL").containsEntry("STATUS_CD", "ERROR");
+        assertThat((String) lastLog("A1", NEW).get("RESULT_MSG")).contains("IF_SUCYN 없음");
     }
 
     @Test

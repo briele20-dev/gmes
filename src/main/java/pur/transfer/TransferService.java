@@ -339,7 +339,7 @@ public class TransferService {
             // 이미 처리된 건의 중복 청구 반려 : 원 처리의 Agent 처리상태(Y 등)를 덮어쓰지 않도록 IF-06 은 호출하지 않는다
             ctx.put(AGENT_STATUS_SKIP, Boolean.TRUE);
             repository.insertMapped(ctx);   // STOCK_PROCESS_FCT FK 부모 행
-            String reason = step.message(MSG_TYPE_REJECT, MSG_CD_DUPLICATE, DEFAULT_MSG_DUPLICATE);
+            String reason = step.message(MSG_TYPE_INTERNAL, MSG_CD_DUPLICATE, DEFAULT_MSG_DUPLICATE);
             step.insertLog(ctx, STEP_INTAKE, STATUS_REJECTED, null, reason, reason);
             String out = step.reject(ctx, reason);
             return OUT_REJECT.equals(out) ? OUT_DUPLICATE : out;
@@ -456,7 +456,7 @@ public class TransferService {
                     }
                 });
         if (!STATUS_SUCCESS.equals(erpResult.get(STATUS_CD))) {
-            // [IF-3] ERP 가 실패로 응답했으면 응답 메시지(없으면 메시지 마스터 문구)로 반려
+            // [IF-3] ERP 가 실패로 응답했으면 응답코드의 EXTERNAL 문구(없으면 응답 메시지)로 반려
             //        연결 실패 : ERROR (다음 실행 때 재처리), 응답 타임아웃 : UNKNOWN (수동확인 전까지 보류)
             return step.rejectOnStepFailure(ctx, erpResult, MSG_CD_ERP_FAIL, DEFAULT_MSG_ERP_FAIL);
         }
@@ -468,7 +468,7 @@ public class TransferService {
     /** STOCK_CHECK 단계 반려 : 이력을 REJECTED 로 갱신하고 EMS 반려 요청 */
     private String rejectAtStep(Map<String, Object> ctx, Long logId, String stockMsg,
                                 String msgCd, String defaultMsg) {
-        String reason = step.message(MSG_TYPE_REJECT, msgCd, defaultMsg);
+        String reason = step.message(MSG_TYPE_INTERNAL, msgCd, defaultMsg);
         step.updateLog(ctx, logId, STATUS_REJECTED, null, stockMsg, reason);
         return step.reject(ctx, reason);
     }
@@ -488,7 +488,7 @@ public class TransferService {
             // 처음 보내려던 반려사유 그대로
             String reason = str(retry.get(AGENT_REJT_REASON));
             if (isBlank(reason)) {
-                reason = step.message(MSG_TYPE_REJECT, MSG_CD_ERP_FAIL, DEFAULT_MSG_ERP_FAIL);
+                reason = step.message(MSG_TYPE_EXTERNAL, MSG_CD_ERP_FAIL, DEFAULT_MSG_ERP_FAIL);
             }
             String out = step.reject(ctx, reason);
             return OUT_REJECT.equals(out) ? OUT_RESUME : out;
@@ -543,10 +543,11 @@ public class TransferService {
             return OUT_ERROR;
         }
         final Map<String, Object> req = TransferStepSupport.buildBinRequest(newRow, qty, approvalBin);
+        final String requestSiteid = str(newRow.get(REQUEST_SITEID));      // IF-02 요청 siteid
         Map<String, Object> res = step.runExternalStep(ctx, STEP_GEMS_APPROVAL,
                 new TransferStepSupport.IfCall() {
                     public Map<String, Object> call() {
-                        return ifClient.approveTransfer(req);
+                        return ifClient.approveTransfer(req, requestSiteid);
                     }
                 });
         return TransferStepSupport.outcome(res, successOutcome);
@@ -587,18 +588,11 @@ public class TransferService {
         }
 
         // 2) 코드 매핑 (1:1 매핑이 아닌 필드) : STOCK_CODE_MAP_MST
-        //    From 창고(LOCATION = GEMS_LOCATION) 행 -> PI_FWER = ERP_PLANT, PI_FLGO = ERP_SL
-        //    To 사업장(TO_SITEID = GEMS_TO_SITEID) 행 -> PI_TWER = ERP_PLANT, PI_TLGO = ERP_SL
-        String gemsLocation = str(newRow.get(LOCATION));
-        String gemsToSiteid = str(newRow.get(TO_SITEID));
-        Map<String, Object> fromCode = pickCodeMap(
-                repository.selectCodeMapByLocation(gemsLocation), GEMS_LOCATION, gemsLocation);
-        Map<String, Object> toCode = pickCodeMap(
-                repository.selectCodeMapBySiteid(gemsToSiteid), GEMS_TO_SITEID, gemsToSiteid);
-        mapped.put(PI_FWER, fromCode.get(ERP_PLANT));
-        mapped.put(PI_FLGO, fromCode.get(ERP_SL));
-        mapped.put(PI_TWER, toCode.get(ERP_PLANT));
-        mapped.put(PI_TLGO, toCode.get(ERP_SL));
+        //    창고 코드 -> ERP_PLANT, 사업장 코드 -> ERP_SL 을 각각 따로 찾는다
+        mapped.put(PI_FWER, findErpPlant(newRow, LOCATION));         // From 창고
+        mapped.put(PI_FLGO, findErpSl(newRow, REQUEST_SITEID));      // From 사업장
+        mapped.put(PI_TWER, findErpPlant(newRow, TO_LOCATION));      // To 창고
+        mapped.put(PI_TLGO, findErpSl(newRow, TO_SITEID));           // To 사업장
 
         // 3) 기본값
         putIfBlank(mapped, PI_BWTAR, defaultBwtar);
@@ -620,8 +614,20 @@ public class TransferService {
         }
     }
 
-    /** 코드 매핑 조회 결과가 정확히 1건인지 확인 (없거나 ERP 코드가 여러 개면 ERP_MAPPING ERROR) */
-    static Map<String, Object> pickCodeMap(List<Map<String, Object>> rows, String keyName, String keyValue) {
+    /** EMS 창고 코드(GEMS_LOCATION) -> ERP_PLANT (없거나 값이 여러 개면 예외) */
+    private Object findErpPlant(Map<String, Object> newRow, String locationField) {
+        String location = str(newRow.get(locationField));
+        return pickCodeMap(repository.selectErpPlantByLocation(location), locationField, location).get(ERP_PLANT);
+    }
+
+    /** EMS 사업장 코드(GEMS_SITEID) -> ERP_SL (없거나 값이 여러 개면 예외) */
+    private Object findErpSl(Map<String, Object> newRow, String siteidField) {
+        String siteid = str(newRow.get(siteidField));
+        return pickCodeMap(repository.selectErpSlBySiteid(siteid), siteidField, siteid).get(ERP_SL);
+    }
+
+    /** 코드 매핑 조회 결과가 정확히 1건인지 확인 (없거나 ERP 코드가 여러 개면 예외 -> ERP_MAPPING 반려) */
+    private static Map<String, Object> pickCodeMap(List<Map<String, Object>> rows, String keyName, String keyValue) {
         if (isBlank(keyValue)) {
             throw new IllegalStateException("코드 매핑 키 누락: " + keyName);
         }
@@ -630,7 +636,7 @@ public class TransferService {
         }
         if (rows.size() > 1) {
             throw new IllegalStateException("코드 매핑 중복 (STOCK_CODE_MAP_MST) " + keyName + "=" + keyValue
-                    + " -> ERP 창고/사업장 값이 " + rows.size() + "종류");
+                    + " -> ERP 코드가 " + rows.size() + "종류");
         }
         return rows.get(0);
     }

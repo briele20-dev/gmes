@@ -20,7 +20,10 @@ public final class TransferConst {
      * ===================================================================== */
     public static final String PARTREQ_OID         = "PARTREQ_OID";         // EMS 식별키
     public static final String SN_TYPE             = "SN_TYPE";             // S/N TYPE
-    public static final String LOCATION            = "LOCATION";            // 창고
+    public static final String LOCATION            = "LOCATION";            // From 창고 코드
+    public static final String LOCATION_NM         = "LOCATION_NM";         // From 창고 명
+    public static final String REQUEST_SITEID      = "REQUEST_SITEID";      // From 사업장 코드
+    public static final String REQUEST_SITEID_NM   = "REQUEST_SITEID_NM";   // From 사업장 명
     public static final String ITEMNUM             = "ITEMNUM";             // 자재코드
     public static final String DESCRIPTION         = "DESCRIPTION";         // 품명
     public static final String STANDARD            = "STANDARD";            // 규격
@@ -36,7 +39,8 @@ public final class TransferConst {
     public static final String TO_SITEID_NM        = "TO_SITEID_NM";        // To 사업장
     public static final String TRANS_LINE          = "TRANS_LINE";          // 이체라인
     public static final String TRANS_AREA          = "TRANS_AREA";          // 이체공정
-    public static final String TO_LOCATION_NM      = "TO_LOCATION_NM";      // 이체창고
+    public static final String TO_LOCATION         = "TO_LOCATION";         // To 창고 코드
+    public static final String TO_LOCATION_NM      = "TO_LOCATION_NM";      // To 창고 명
     public static final String TRANS_QTY           = "TRANS_QTY";           // 요청수량 (Number)
     public static final String TO_BIN              = "TO_BIN";              // To Bin
     public static final String TO_BASKET           = "TO_BASKET";           // To Basket
@@ -193,14 +197,16 @@ public final class TransferConst {
     public static final String GEMS_FIELD_NM = "GEMS_FIELD_NM";
     public static final String ERP_PLANT     = "ERP_PLANT";      // STOCK_CODE_MAP_MST
     public static final String ERP_SL        = "ERP_SL";
-    public static final String GEMS_LOCATION      = "GEMS_LOCATION";      // STOCK_CODE_MAP_MST 조회 키 (EMS From 창고)
-    public static final String GEMS_TO_SITEID      = "GEMS_TO_SITEID";      // STOCK_CODE_MAP_MST 조회 키 (EMS To 사업장)
+    public static final String GEMS_LOCATION      = "GEMS_LOCATION";      // STOCK_CODE_MAP_MST 조회 키 (EMS 창고 : LOCATION / TO_LOCATION)
+    public static final String GEMS_SITEID        = "GEMS_SITEID";        // STOCK_CODE_MAP_MST 조회 키 (EMS 사업장 : REQUEST_SITEID / TO_SITEID)
     public static final String MSG_TYPE_CD   = "MSG_TYPE_CD";    // STOCK_MSG_MAP_MST
     public static final String MSG_CD        = "MSG_CD";
     public static final String MSG_TEXT      = "MSG_TEXT";
 
     /* ----- STOCK_MSG_MAP_MST 반려 메시지 (마스터에 없으면 기본 문구 사용) ----- */
-    public static final String MSG_TYPE_REJECT    = "REJECT";
+    public static final String MSG_TYPE_INTERNAL  = "INTERNAL";  // Agent 내부 업무 반려 (MSG_CD = 반려가 발생한 단계 등)
+    public static final String MSG_TYPE_EXTERNAL  = "EXTERNAL";  // IF 응답 업무 반려 (MSG_CD = IF 응답코드 RESULT_CD, 예: 201, 401)
+    public static final String MSG_TYPE_COMMON    = "COMMON";    // 기술 오류 안내 문구 (MSG_CD = ERROR / ERROR_CONFIRMED)
     public static final String MSG_TYPE_MANUAL    = "MANUAL";  // 챗봇 즉시 실행 안내 문구 (MSG_CD = 건별 결과 코드)
 
     /* ----- 챗봇 이체요청 API (TransferManualService) ----- */
@@ -222,7 +228,6 @@ public final class TransferConst {
     public static final String DEFAULT_MSG_ITEM_REJECTED        = "해당 이체요청 건은 반려 처리된 건으로, 즉시 실행이 불가합니다.";
     public static final String DEFAULT_MSG_ITEM_ERROR     = "해당 이체요청 건은 처리 중 오류가 발생한 건으로, 즉시 실행이 불가합니다.";
     public static final String DEFAULT_MSG_ITEM_NOT_FOUND       = "해당 이체요청 건을 찾을 수 없습니다.";
-    public static final String MSG_TYPE_ERROR     = "ERROR";   // 기술 오류 안내 문구 (MSG_CD = ERROR / ERROR_CONFIRMED)
     public static final String MSG_CD_ERROR            = "ERROR";            // ERROR, UNKNOWN 이력의 AGENT_REJT_REASON 문구
     public static final String MSG_CD_ERROR_CONFIRMED  = "ERROR_CONFIRMED";  // 재시도 초과 최종 오류 확정 이력의 문구
     public static final String DEFAULT_MSG_ERROR           = "기술 오류로 처리가 실패하였습니다. 다음 배치에서 자동 재시도할 예정입니다.";
@@ -244,7 +249,7 @@ public final class TransferConst {
     public static final String DEFAULT_MSG_INVALID_QTY = "요청수량 오류";
     public static final String DEFAULT_MSG_SHORT_STOCK = "가용재고 부족 (부분이체 불가)";
 
-    /* 외부 IF 실패 반려 : 응답 메시지가 없을 때 쓰는 문구 (IF-03) */
+    /* 외부 IF 실패 반려 : 응답코드 문구도 응답 메시지도 없을 때 쓰는 문구 (IF-03, MSG_TYPE_CD = EXTERNAL) */
     public static final String MSG_CD_ERP_FAIL            = "ERP_FAIL";
     public static final String MSG_CD_REVERSE_FAIL        = "REVERSE_FAIL";
     /* 후속처리 반려 (IF-05) */
@@ -278,6 +283,13 @@ public final class TransferConst {
 
     /* runExternalStep 결과 Map 의 내부 키 (테이블 컬럼 아님) */
     public static final String STEP_RESPONDED = "_RESPONDED"; // 상대 시스템이 응답했는지 (true/false)
+    public static final String IF_SUCCESS     = "_SUCCESS";   // 응답의 성공 여부 필드로 판단한 결과 (true/false). 없으면 RESULT_CD 로 판단
+
+    /* IF-02(이체승인), IF-03(이체반려), IF-04(To Bin 원복) 응답 키 */
+    public static final String EMS_IF_SUCYN = "IF_SUCYN";     // 처리 성공 여부 (Y / N)
+    public static final String EMS_IF_MSG   = "IF_MSG";       // 처리 메시지 (message 가 없을 때 사용)
+    public static final String EMS_CODE     = "code";         // 응답코드 (성공 200, 실패 예: 203)   -> RESULT_CD
+    public static final String EMS_MESSAGE  = "message";      // 응답메시지                           -> RESULT_MSG
 
     /**
      * 외부 응답의 RESULT_CD 가 이 값 중 하나이면 성공.

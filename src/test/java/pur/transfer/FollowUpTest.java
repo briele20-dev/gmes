@@ -15,9 +15,10 @@ class FollowUpTest extends AbstractTransferTest {
 
     /** 원이체 50개를 완료해 둔다. From/To 가 뒤바뀌는지 보려고 To 쪽 ERP 코드를 다르게 둔다 */
     private void originalDone(String oid) {
-        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
+        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
                 "WH02", "SL02", "2000", "2100");
         Map<String, Object> r = request(oid);
+        r.put("TO_LOCATION", "WH02");
         r.put("TO_SITEID", "SL02");
         requestList(r);
         assertThat(runTransfer()).containsEntry("FULL", 1);
@@ -81,6 +82,18 @@ class FollowUpTest extends AbstractTransferTest {
     }
 
     @Test
+    @DisplayName("원이체에 REQUEST_SITEID 가 없으면(컬럼 추가 전 적재분) TO_SITEID 를 NULL 로 저장하고 원복은 계속한다")
+    void restoreWithoutRequestSiteid() {
+        originalDone("A1");
+        jdbc.update("UPDATE STOCK_NEW_FCT SET REQUEST_SITEID = NULL WHERE PARTREQ_OID = 'A1'");
+        followUpList(followUp("A1", 50, 10));
+
+        assertThat(runFollowUp()).containsEntry("RESTORED", 1);
+        assertThat(IF.requests(RESTORE)).hasSize(1);
+        assertThat(count("SELECT COUNT(*) FROM STOCK_RESTORE_FCT WHERE PARTREQ_OID = 'A1' AND TO_SITEID IS NULL")).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("택배 0개 : 원이체 수량 전부를 역이체하고, 다시 와도 한 번만 처리한다")
     void zeroDelivery() {
         originalDone("A1");
@@ -129,10 +142,13 @@ class FollowUpTest extends AbstractTransferTest {
         originalDone("A1");
         followUpList(followUp("A1", 50, 10));
         for (int i = 0; i < 3; i++) {
-            IF.reply(RESTORE, "E", "실패");
+            IF.replyEms(RESTORE, "N", "203", "siteid/userid is required");
         }
 
         assertThat(runFollowUp()).containsEntry("ERROR", 1);
+        assertThat(lastLog("A1", "RETURN")).containsEntry("STEP_CD", "GEMS_RESTORE").containsEntry("STATUS_CD", "ERROR")
+                .containsEntry("RESULT_CD", "203").containsEntry("RESULT_MSG", "siteid/userid is required")
+                .containsEntry("AGENT_ERR_CD", "IF_RESULT_FAIL");
         assertThat(runFollowUp()).containsEntry("ERROR", 1);
         assertThat(runFollowUp()).containsEntry("ERROR_CONFIRMED", 1);
         assertThat(runFollowUp()).containsEntry("SKIP", 1);
@@ -146,13 +162,12 @@ class FollowUpTest extends AbstractTransferTest {
     void restoreFactFailThenRecover() {
         originalDone("A1");
         followUpList(followUp("A1", 50, 10));
-        jdbc.update("DELETE FROM STOCK_CODE_MAP_MST WHERE GEMS_LOCATION = 'WH01'");
+        jdbc.execute("ALTER TABLE STOCK_RESTORE_FCT RENAME TO STOCK_RESTORE_FCT_X");
 
         assertThat(runFollowUp()).containsEntry("ERROR", 1);
         assertThat(IF.requests(RESTORE)).isEmpty();
 
-        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
-                "WH01", "SL01", "1000", "1100");
+        jdbc.execute("ALTER TABLE STOCK_RESTORE_FCT_X RENAME TO STOCK_RESTORE_FCT");
         assertThat(runFollowUp()).containsEntry("RESUME", 1);
         assertThat(IF.requests(ERP)).hasSize(1);
         assertThat(IF.requests(RESTORE)).hasSize(1);

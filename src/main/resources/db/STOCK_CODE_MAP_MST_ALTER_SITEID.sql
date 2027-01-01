@@ -1,0 +1,43 @@
+-- =====================================================================
+-- STOCK_CODE_MAP_MST 사업장 컬럼명 변경 (Oracle, 이미 만든 테이블용)
+--   GEMS_TO_SITEID    -> GEMS_SITEID
+--   GEMS_TO_SITEID_NM -> GEMS_SITEID_NM (이전 컬럼이 없는 DB 는 GEMS_SITEID_NM 을 새로 추가)
+--
+-- 새로 만드는 DB 는 STOCK_TRANSFER_DDL.sql 만 실행하면 되고 이 파일은 필요 없다.
+-- 데이터, PK, 인덱스는 그대로 유지된다. 이미 바뀐 컬럼은 건너뛰므로 다시 실행해도 된다.
+-- 실행 전 스케줄/챗봇 실행을 멈추고 새 애플리케이션 배포와 같이 반영한다.
+--   (컬럼명과 애플리케이션 버전이 다르면 코드 매핑 조회가 실패해 신규이체가 EMS 에 반려된다)
+-- =====================================================================
+WHENEVER SQLERROR EXIT FAILURE ROLLBACK
+
+DECLARE
+    FUNCTION HAS_COL(P_COL VARCHAR2) RETURN BOOLEAN IS
+        V_CNT NUMBER;
+    BEGIN
+        SELECT COUNT(*) INTO V_CNT
+          FROM USER_TAB_COLUMNS
+         WHERE TABLE_NAME = 'STOCK_CODE_MAP_MST'
+           AND COLUMN_NAME = P_COL;
+        RETURN V_CNT > 0;
+    END;
+BEGIN
+    IF HAS_COL('GEMS_TO_SITEID') THEN
+        EXECUTE IMMEDIATE 'ALTER TABLE STOCK_CODE_MAP_MST RENAME COLUMN GEMS_TO_SITEID TO GEMS_SITEID';
+    END IF;
+
+    IF HAS_COL('GEMS_TO_SITEID_NM') THEN
+        EXECUTE IMMEDIATE 'ALTER TABLE STOCK_CODE_MAP_MST RENAME COLUMN GEMS_TO_SITEID_NM TO GEMS_SITEID_NM';
+    ELSIF NOT HAS_COL('GEMS_SITEID_NM') THEN
+        EXECUTE IMMEDIATE 'ALTER TABLE STOCK_CODE_MAP_MST ADD (GEMS_SITEID_NM VARCHAR2(100))';
+    END IF;
+END;
+/
+
+COMMENT ON COLUMN STOCK_CODE_MAP_MST.GEMS_SITEID IS 'EMS 사업장 코드 (STOCK_NEW_FCT.REQUEST_SITEID / TO_SITEID)';
+COMMENT ON COLUMN STOCK_CODE_MAP_MST.GEMS_SITEID_NM IS 'EMS 사업장 명 (참고용, Agent 조회에는 쓰지 않음)';
+
+-- 결과 확인
+SELECT COLUMN_NAME, DATA_TYPE, DATA_LENGTH, NULLABLE
+  FROM USER_TAB_COLUMNS
+ WHERE TABLE_NAME = 'STOCK_CODE_MAP_MST'
+ ORDER BY COLUMN_ID;

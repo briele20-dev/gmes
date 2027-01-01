@@ -68,7 +68,7 @@ abstract class AbstractTransferTest {
             st.execute("DROP ALL OBJECTS");
         }
         runScript("db/STOCK_TRANSFER_DDL.sql");
-        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_TO_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
+        jdbc.update("INSERT INTO STOCK_CODE_MAP_MST (GEMS_LOCATION, GEMS_SITEID, ERP_PLANT, ERP_SL) VALUES (?, ?, ?, ?)",
                 "WH01", "SL01", "1000", "1100");
     }
 
@@ -95,9 +95,11 @@ abstract class AbstractTransferTest {
         Map<String, Object> r = new HashMap<String, Object>();
         r.put("PARTREQ_OID", oid);
         r.put("LOCATION", "WH01");
+        r.put("REQUEST_SITEID", "SL01");
         r.put("ITEMNUM", "MAT-" + oid);
         r.put("CURBAL", 100);
         r.put("LINE_INV", 20);
+        r.put("TO_LOCATION", "WH01");
         r.put("TO_SITEID", "SL01");
         r.put("TRANS_QTY", 50);
         r.put("TO_BIN", "TB-01-1-55");

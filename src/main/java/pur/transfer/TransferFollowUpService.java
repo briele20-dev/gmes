@@ -226,7 +226,7 @@ public class TransferFollowUpService {
         Long logId = step.insertLog(ctx, STEP_ORIGINAL_TRANSFER_CHECK, STATUS_IN_PROGRESS, null, null, null);
         Map<String, Object> original = repository.selectOriginalTransfer(oid);
         if (original == null) {
-            String reason = step.message(MSG_TYPE_REJECT, MSG_CD_ORIGINAL_TRANSFER_CHECK, DEFAULT_MSG_ORIGINAL_TRANSFER_CHECK);
+            String reason = step.message(MSG_TYPE_INTERNAL, MSG_CD_ORIGINAL_TRANSFER_CHECK, DEFAULT_MSG_ORIGINAL_TRANSFER_CHECK);
             step.updateLog(ctx, logId, STATUS_REJECTED, null, "ERP 이체 성공한 신규이체(NEW_TRANSFER) 이력 없음 (" + reason + ")", reason);
             return step.rejectOrRecord(ctx, reason);   // 후속 건 : EMS 전송 안 함, 이력에만 저장
         }
@@ -240,7 +240,7 @@ public class TransferFollowUpService {
             repository.updateMapped(reverse);
         } catch (RuntimeException e) {
             LOG.error("[FOLLOW-UP] 역이체 변환 실패 PARTREQ_OID={}", oid, e);
-            String reason = step.message(MSG_TYPE_REJECT, MSG_CD_MAPPING_FAIL, DEFAULT_MSG_MAPPING_FAIL);
+            String reason = step.message(MSG_TYPE_INTERNAL, MSG_CD_MAPPING_FAIL, DEFAULT_MSG_MAPPING_FAIL);
             step.updateLog(ctx, logId, STATUS_REJECTED, null, e.getMessage(), reason);
             return step.rejectOrRecord(ctx, reason);   // 후속 건 : EMS 전송 안 함, 이력에만 저장
         }
@@ -258,7 +258,7 @@ public class TransferFollowUpService {
                     }
                 });
         if (!STATUS_SUCCESS.equals(erpResult.get(STATUS_CD))) {
-            // 6> 역이체 실패 응답 -> 반려 (응답 메시지, 없으면 메시지 마스터 문구)
+            // 6> 역이체 실패 응답 -> 반려 (응답코드의 EXTERNAL 문구, 없으면 응답 메시지)
             //    연결 실패 : ERROR (다음 실행 때 재처리), 응답 타임아웃 : UNKNOWN (보류)
             return step.rejectOnStepFailure(ctx, erpResult, MSG_CD_REVERSE_FAIL, DEFAULT_MSG_REVERSE_FAIL);
         }
@@ -329,10 +329,13 @@ public class TransferFollowUpService {
             row.put(PARTREQ_OID, mapped.get(PARTREQ_OID));
             row.put(PROCESS_ID, mapped.get(PROCESS_ID));
             row.put(TRANS_QTY, qty);
-            // TO_SITEID : STOCK_NEW_FCT.LOCATION 과 매핑되는 STOCK_CODE_MAP_MST.GEMS_TO_SITEID (없거나 여러 개면 예외)
-            String location = str(newRow.get(LOCATION));
-            row.put(TO_SITEID, TransferService.pickCodeMap(
-                    repository.selectToSiteidByLocation(location), GEMS_LOCATION, location).get(GEMS_TO_SITEID));
+            // TO_SITEID : 역이체로 재고가 돌아가는 사업장 = 원이체의 From 사업장(REQUEST_SITEID)
+            // 컬럼 추가 전에 적재된 원이체는 값이 없다. ERP 역이체는 이미 끝났으므로 NULL 로 저장하고 원복은 계속한다
+            String requestSiteid = str(newRow.get(REQUEST_SITEID));
+            if (isBlank(requestSiteid)) {
+                LOG.warn("[FOLLOW-UP] 원이체 REQUEST_SITEID 없음 -> STOCK_RESTORE_FCT.TO_SITEID 를 NULL 로 저장 PARTREQ_OID={}", oid);
+            }
+            row.put(TO_SITEID, requestSiteid);
             // TO_BIN : 원복(IF-04) 때 보내는 변경 Bin (세 번째 자리 8). 변환 불가면 NULL 로 저장하고 원복 단계에서 오류 처리
             try {
                 row.put(TO_BIN, TransferStepSupport.toApprovalBin(str(newRow.get(TO_BIN))));
